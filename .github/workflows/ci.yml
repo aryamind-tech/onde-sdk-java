@@ -23,7 +23,7 @@ jobs:
           cache: maven
 
       - name: Build & test
-        run: mvn -B -ntp clean verify
+        run: mvn -B -ntp spotless:check checkstyle:check clean verify
 
       # Tripwire: the SDK jar must contain only io.onde.sdk.* classes.
       # Anything else (a stray onde-server import, an accidentally
