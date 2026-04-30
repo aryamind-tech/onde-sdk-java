@@ -97,6 +97,7 @@
              code is Apache 2.0 and remains framework-agnostic. -->
         <onde-core.version>0.1.0-SNAPSHOT</onde-core.version>
         <caffeine.version>3.1.8</caffeine.version>
+        <rocksdbjni.version>8.11.4</rocksdbjni.version>
         <junit.version>5.11.3</junit.version>
         <assertj.version>3.26.3</assertj.version>
 
@@ -134,6 +135,21 @@
             <groupId>com.github.ben-manes.caffeine</groupId>
             <artifactId>caffeine</artifactId>
             <version>${caffeine.version}</version>
+        </dependency>
+
+        <!--
+          RocksDB backs the Aggregation Producer's partial-state column
+          family (T11/T12). Each entry is the persisted progress of one
+          join window — the events received so far, keyed by their
+          declared input log name. RocksDB is already a transitive
+          dependency of onde-core (used by CasStore), so adding it
+          explicitly here is a no-op classpath-wise but documents the
+          direct usage.
+        -->
+        <dependency>
+            <groupId>org.rocksdb</groupId>
+            <artifactId>rocksdbjni</artifactId>
+            <version>${rocksdbjni.version}</version>
         </dependency>
 
         <dependency>
