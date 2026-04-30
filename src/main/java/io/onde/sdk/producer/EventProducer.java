@@ -1,0 +1,171 @@
+package io.onde.sdk.producer;
+
+import io.onde.core.event.EventHash;
+import io.onde.core.event.OndeEvent;
+import io.onde.core.producer.ProducerContext;
+import io.onde.core.producer.WriteResult;
+import io.onde.sdk.causal.CausalContext;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * User-facing fluent producer (prompt 03.01). Wraps {@link ProducerContext} so applications never
+ * construct events directly; they describe the write through a chained builder and the SDK handles
+ * preimage construction, signing, dedup, fsync policy, and CAS commit.
+ *
+ * <p>The class is named {@code EventProducer} to disambiguate from the {@code @OndeProducer}
+ * annotation in {@code io.onde.sdk.annotations}, which marks user methods as event sources at the
+ * framework-integration layer (T33). The two have orthogonal roles: the annotation is a
+ * declaration, this class is the runtime that performs the write.
+ *
+ * <h2>Usage</h2>
+ *
+ * <pre>{@code
+ * EventProducer producer = EventProducer.wrap(producerContext);
+ *
+ * // explicit predecessors
+ * OndeEvent e1 = producer.write()
+ *         .payload(bytes)
+ *         .intendedAfter(prior1, prior2)
+ *         .send();
+ *
+ * // automatic propagation from the consumer that is currently delivering
+ * // an event to this thread (or aggregation context)
+ * OndeEvent e2 = producer.write()
+ *         .payload(bytes)
+ *         .send();   // intendedAfter taken from CausalContext.currentCausalHashes()
+ * }</pre>
+ *
+ * <h2>Threading</h2>
+ *
+ * <p>{@code EventProducer} inherits {@link ProducerContext}'s single-writer contract: at most one
+ * thread at a time may invoke {@link WriteRequestBuilder#send()} for a given producer. This matches
+ * the canonical hash chain semantic — interleaving two writers would race on the head pointer and
+ * produce orphan records.
+ */
+public final class EventProducer {
+
+    private final ProducerContext context;
+
+    private EventProducer(ProducerContext context) {
+        this.context = context;
+    }
+
+    /** Wrap a {@link ProducerContext} so its writes go through the fluent SDK builder. */
+    public static EventProducer wrap(ProducerContext context) {
+        Objects.requireNonNull(context, "context");
+        return new EventProducer(context);
+    }
+
+    /** The wrapped {@link ProducerContext} — exposed for callers that need lower-level access. */
+    public ProducerContext context() {
+        return context;
+    }
+
+    /** Begin a new write. Configure the builder, then call {@link WriteRequestBuilder#send()}. */
+    public WriteRequestBuilder write() {
+        return new WriteRequestBuilder(this);
+    }
+
+    /**
+     * Fluent builder. Mutations return {@code this} so calls chain. The builder itself is not
+     * thread-safe — construct one per write. {@link #send()} commits the event.
+     */
+    public static final class WriteRequestBuilder {
+
+        private final EventProducer producer;
+        private byte[] payload;
+        private byte[] idempotencyToken;
+        private List<EventHash> intendedAfter;
+        private boolean intendedAfterExplicit;
+
+        private WriteRequestBuilder(EventProducer producer) {
+            this.producer = producer;
+        }
+
+        /** The event payload — required. */
+        public WriteRequestBuilder payload(byte[] payload) {
+            this.payload = Objects.requireNonNull(payload, "payload");
+            return this;
+        }
+
+        /** Optional dedup token. Pass {@code null} to skip the dedup index entirely. */
+        public WriteRequestBuilder idempotencyToken(byte[] token) {
+            this.idempotencyToken = token;
+            return this;
+        }
+
+        /**
+         * Explicit causal predecessors. Calling this — even with an empty list — disables the
+         * automatic {@link CausalContext} fallback for this write. Pass varargs or a list.
+         */
+        public WriteRequestBuilder intendedAfter(EventHash... hashes) {
+            Objects.requireNonNull(hashes, "hashes");
+            return intendedAfter(List.of(hashes));
+        }
+
+        /** {@inheritDoc} */
+        public WriteRequestBuilder intendedAfter(List<EventHash> hashes) {
+            Objects.requireNonNull(hashes, "hashes");
+            this.intendedAfter = List.copyOf(hashes);
+            this.intendedAfterExplicit = true;
+            return this;
+        }
+
+        /**
+         * Commit the write. Returns the resulting {@link OndeEvent} on a fresh write, or — if a
+         * dedup token was supplied and matched a prior event — looks up the prior event from the
+         * chain and returns it.
+         *
+         * <p>If {@link #intendedAfter(EventHash...)} (or its list form) was not called, the builder
+         * folds in {@link CausalContext#currentCausalHashes()} from the calling scope — the killer
+         * feature that frees user code from having to plumb hashes through. An explicitly-empty
+         * {@code intendedAfter} call disables the fallback and writes with no declared
+         * predecessors.
+         */
+        public OndeEvent send() throws IOException {
+            Objects.requireNonNull(payload, "payload — call .payload(...) before .send()");
+            List<EventHash> resolved =
+                    intendedAfterExplicit ? intendedAfter : CausalContext.currentCausalHashes();
+            WriteResult result = producer.context.writeEvent(payload, idempotencyToken, resolved);
+            if (result instanceof WriteResult.Written written) {
+                return written.event();
+            }
+            if (result instanceof WriteResult.Deduplicated dedup) {
+                // Dedup hit — the prior event with this token was already committed. Walk the
+                // chain to surface the canonical event. The walk is bounded by the chain's
+                // length; for typical idempotency-keyed workloads this is a few-step lookup.
+                return resolveDeduplicatedEvent(producer.context, dedup.eventHash());
+            }
+            throw new IllegalStateException("unknown WriteResult variant: " + result);
+        }
+
+        private static OndeEvent resolveDeduplicatedEvent(ProducerContext context, EventHash hash) {
+            for (var it = context.events(); it.hasNext(); ) {
+                OndeEvent e = it.next();
+                if (e.hash().equals(hash)) {
+                    return e;
+                }
+            }
+            // The dedup index pointed at a hash that the chain walk could not find. This is an
+            // I3 violation (dedup table out of sync with the chain) — fail loudly so the
+            // operator notices instead of silently returning null.
+            throw new UncheckedIOException(
+                    new IOException(
+                            "dedup index referenced "
+                                    + hash
+                                    + " but the chain does not contain that event — invariant"
+                                    + " I3 (no duplicate ack per idempotency token) is broken"));
+        }
+
+        /** Test-visible accessor — useful to assert the resolved list before {@code send}. */
+        List<EventHash> resolvedIntendedAfter() {
+            return intendedAfterExplicit
+                    ? List.copyOf(intendedAfter)
+                    : List.copyOf(new ArrayList<>(CausalContext.currentCausalHashes()));
+        }
+    }
+}

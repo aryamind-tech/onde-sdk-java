@@ -21,10 +21,15 @@
         regardless of its own licence.
 
         The SDK is intentionally framework-agnostic: no Spring, no Spring
-        Boot starter annotations, no compile-time dependency on the
-        commercial onde-server or onde-core artifacts. Framework-specific
-        integrations (Spring Boot starter, Quarkus extension, etc.) live
-        in separate modules layered on top of this jar.
+        Boot starter annotations. Framework-specific integrations (Spring
+        Boot starter, Quarkus extension, etc.) live in separate modules
+        layered on top of this jar.
+
+        The SDK depends on onde-core for the canonical event types
+        (OndeEvent, EventHash) and the ProducerContext that performs the
+        local CAS+chain commit. onde-core is BUSL-1.1 commercial code
+        consumed as an external Maven artifact — the SDK itself remains
+        Apache 2.0 and contains no commercial logic.
     </description>
     <url>https://github.com/onde-io/onde-sdk-java</url>
     <inceptionYear>2026</inceptionYear>
@@ -86,11 +91,13 @@
         <required.maven.version>3.9.0</required.maven.version>
         <required.java.version>21</required.java.version>
 
-        <!-- Test dependencies. The SDK core has no runtime dependencies
-             on purpose: it must remain framework-agnostic and embeddable
-             in any Java application. gRPC and onde-proof's proof-spec
-             will be wired in once the network protocol classes land. -->
+        <!-- Runtime + test dependency versions. The SDK consumes onde-core
+             as an external artifact (BUSL-1.1) for the canonical event
+             types and the ProducerContext implementation; the SDK's own
+             code is Apache 2.0 and remains framework-agnostic. -->
+        <onde-core.version>0.1.0-SNAPSHOT</onde-core.version>
         <junit.version>5.11.3</junit.version>
+        <assertj.version>3.26.3</assertj.version>
 
         <!-- Plugin versions. -->
         <maven-compiler-plugin.version>3.13.0</maven-compiler-plugin.version>
@@ -110,9 +117,21 @@
 
     <dependencies>
         <dependency>
+            <groupId>io.onde</groupId>
+            <artifactId>onde-core</artifactId>
+            <version>${onde-core.version}</version>
+        </dependency>
+
+        <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
             <version>${junit.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <version>${assertj.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
@@ -134,12 +153,24 @@
                         <encoding>${project.build.sourceEncoding}</encoding>
                         <parameters>true</parameters>
                         <showWarnings>true</showWarnings>
+                        <!--
+                          ScopedValue and StructuredTaskScope are preview
+                          APIs in Java 21 (JEP 446 + JEP 453). The SDK opts
+                          into preview to use the causal-context propagation
+                          mechanism that virtual-thread workloads require.
+                        -->
+                        <compilerArgs>
+                            <arg>--enable-preview</arg>
+                        </compilerArgs>
                     </configuration>
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>${maven-surefire-plugin.version}</version>
+                    <configuration>
+                        <argLine>--enable-preview</argLine>
+                    </configuration>
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
