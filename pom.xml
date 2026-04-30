@@ -96,6 +96,7 @@
              types and the ProducerContext implementation; the SDK's own
              code is Apache 2.0 and remains framework-agnostic. -->
         <onde-core.version>0.1.0-SNAPSHOT</onde-core.version>
+        <caffeine.version>3.1.8</caffeine.version>
         <junit.version>5.11.3</junit.version>
         <assertj.version>3.26.3</assertj.version>
 
@@ -120,6 +121,19 @@
             <groupId>io.onde</groupId>
             <artifactId>onde-core</artifactId>
             <version>${onde-core.version}</version>
+        </dependency>
+
+        <!--
+          Caffeine backs the consumer-side reorder buffer (T10 §7.3, I6).
+          The buffer holds events whose declared causal predecessors have
+          not yet been delivered; entries auto-expire on the configured
+          TTL via Caffeine's expireAfterWrite, and the eviction listener
+          fans out to FAIL_FAST or SKIP_TO_AUDIT semantics.
+        -->
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
+            <version>${caffeine.version}</version>
         </dependency>
 
         <dependency>
