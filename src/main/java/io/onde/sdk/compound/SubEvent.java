@@ -1,0 +1,36 @@
+package io.onde.sdk.compound;
+
+import io.onde.core.event.EventHash;
+import java.util.Objects;
+
+/**
+ * One unit of work inside a {@link CompoundEvent} (T22, prompt 03.05). Each sub-event has a stable
+ * type tag (the application's own naming convention — e.g. {@code "order.approved"}), an opaque
+ * payload, and a sub-hash that the encoder set deterministically from {@code SHA-256(eventType_utf8
+ * || 0x00 || payload)}.
+ *
+ * <p>The {@code subIndex} is the position the sub-event held inside the compound at write time.
+ * Together with the compound's own {@link io.onde.core.event.EventHash} it forms a sub-event
+ * reference: {@code <compoundHash>#<subIndex>} (see {@link
+ * io.onde.core.compound.SubEventReference}).
+ */
+public record SubEvent(int subIndex, String eventType, byte[] payload, EventHash subHash) {
+
+    public SubEvent {
+        Objects.requireNonNull(eventType, "eventType");
+        Objects.requireNonNull(payload, "payload");
+        Objects.requireNonNull(subHash, "subHash");
+        if (subIndex < 0) {
+            throw new IllegalArgumentException("subIndex must be non-negative: " + subIndex);
+        }
+        // Defensive copy so the caller cannot mutate a sub-event after the framework has
+        // dispatched it to the consumer.
+        payload = payload.clone();
+    }
+
+    /** Defensive copy on read — sub-events are immutable from the consumer's perspective. */
+    @Override
+    public byte[] payload() {
+        return payload.clone();
+    }
+}

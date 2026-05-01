@@ -117,6 +117,16 @@ public final class EventProducer {
     }
 
     /**
+     * Begin a new compound write (T22, prompt 03.05). The returned builder accumulates sub-events;
+     * {@code .send()} encodes them as one CompoundPayload and commits a single chain entry — atomic
+     * via the standard CAS path. Consumers see one {@link io.onde.core.event.OndeEvent} whose
+     * payload decodes back to a {@link io.onde.sdk.compound.CompoundEvent}.
+     */
+    public io.onde.sdk.compound.CompoundWriteBuilder writeCompound() {
+        return new io.onde.sdk.compound.CompoundWriteBuilder(this);
+    }
+
+    /**
      * Fluent builder. Mutations return {@code this} so calls chain. The builder itself is not
      * thread-safe — construct one per write. {@link #send()} commits the event.
      */
