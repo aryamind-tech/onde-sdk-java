@@ -5,6 +5,8 @@ import io.onde.core.event.OndeEvent;
 import io.onde.core.producer.ProducerContext;
 import io.onde.core.producer.WriteResult;
 import io.onde.sdk.causal.CausalContext;
+import io.onde.sdk.lifecycle.LifecycleApi;
+import io.onde.sdk.lifecycle.LifecycleApiImpl;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
@@ -49,20 +51,64 @@ import java.util.Objects;
 public final class EventProducer {
 
     private final ProducerContext context;
+    private final ProducerContext lifecycleContext;
 
-    private EventProducer(ProducerContext context) {
+    private EventProducer(ProducerContext context, ProducerContext lifecycleContext) {
         this.context = context;
+        this.lifecycleContext = lifecycleContext;
     }
 
-    /** Wrap a {@link ProducerContext} so its writes go through the fluent SDK builder. */
+    /**
+     * Wrap a {@link ProducerContext} so its writes go through the fluent SDK builder. {@link
+     * #lifecycle()} will throw on this instance — to enable the lifecycle API, use {@link
+     * #wrap(ProducerContext, ProducerContext)} with both the data and the lifecycle chain {@code
+     * ProducerContext}s.
+     */
     public static EventProducer wrap(ProducerContext context) {
         Objects.requireNonNull(context, "context");
-        return new EventProducer(context);
+        return new EventProducer(context, null);
+    }
+
+    /**
+     * Wrap a producer that has both a data chain and a separate lifecycle chain (T14, prompt
+     * 03.04). The {@code lifecycleContext}'s producerId must be the {@link
+     * io.onde.core.lifecycle.LifecycleProducerId#forProducer lifecycle/} sibling of the data
+     * context's producerId — enforced at construction so a lifecycle event never lands on a data
+     * chain by mistake.
+     */
+    public static EventProducer wrap(ProducerContext context, ProducerContext lifecycleContext) {
+        Objects.requireNonNull(context, "context");
+        Objects.requireNonNull(lifecycleContext, "lifecycleContext");
+        String expected =
+                io.onde.core.lifecycle.LifecycleProducerId.forProducer(context.producerId());
+        if (!expected.equals(lifecycleContext.producerId())) {
+            throw new IllegalArgumentException(
+                    "lifecycleContext producerId must be '"
+                            + expected
+                            + "' but is '"
+                            + lifecycleContext.producerId()
+                            + "'");
+        }
+        return new EventProducer(context, lifecycleContext);
     }
 
     /** The wrapped {@link ProducerContext} — exposed for callers that need lower-level access. */
     public ProducerContext context() {
         return context;
+    }
+
+    /**
+     * The lifecycle API for this producer, or throws if no lifecycle chain was wired at
+     * construction time. Lifecycle events are written to a separate {@code lifecycle/X} chain (T14
+     * §23.1) so consumers can subscribe to lifecycle transitions without scanning every data event.
+     */
+    public LifecycleApi lifecycle() {
+        if (lifecycleContext == null) {
+            throw new IllegalStateException(
+                    "no lifecycle chain wired — use EventProducer.wrap(data, lifecycle) to enable"
+                            + " the lifecycle API");
+        }
+        return new LifecycleApiImpl(lifecycleContext, context);
     }
 
     /** Begin a new write. Configure the builder, then call {@link WriteRequestBuilder#send()}. */

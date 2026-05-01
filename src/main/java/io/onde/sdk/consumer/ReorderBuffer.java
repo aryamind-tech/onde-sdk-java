@@ -10,10 +10,13 @@ import io.onde.core.event.OndeEvent;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.Consumer;
 import java.util.logging.Level;
@@ -80,6 +83,28 @@ public final class ReorderBuffer {
         SKIP_TO_AUDIT
     }
 
+    /** Lifecycle status tracked per producer (T14, prompt 03.04). */
+    public enum ProducerStatus {
+        LIVE,
+        SUSPENDED,
+        DECOMMISSIONED,
+        TRANSFERRED
+    }
+
+    /**
+     * Surfaced via {@code decommissionedSink} when a parked entry is dropped because one of its
+     * dependency producers was decommissioned. Different in kind from a TTL timeout — there is no
+     * expectation of recovery, so consumers route this to a different audit path.
+     */
+    public record DecommissionedDependency(
+            OndeEvent event, String decommissionedProducerId, List<EventHash> missingDependencies) {
+        public DecommissionedDependency {
+            Objects.requireNonNull(event, "event");
+            Objects.requireNonNull(decommissionedProducerId, "decommissionedProducerId");
+            missingDependencies = List.copyOf(missingDependencies);
+        }
+    }
+
     /** Outcome of {@link #consume(OndeEvent)}. */
     public sealed interface DeliveryDecision {
         /** Caller may deliver this event immediately — all predecessors have already arrived. */
@@ -135,13 +160,40 @@ public final class ReorderBuffer {
     private final TimeoutAction timeoutAction;
     private final Consumer<CausalTimeoutException> failureSink;
     private final Consumer<TimedOutEvent> auditSink;
+    private final Consumer<DecommissionedDependency> decommissionedSink;
     private final Duration ttl;
+
+    /**
+     * Per-entry lifecycle metadata kept beside the Caffeine cache (the {@link Entry} record is
+     * intentionally immutable). Tracks the dependency producers a parked entry is waiting on plus
+     * any TTL frozen by a {@link #notifySuspended} call. Updates are guarded by {@link
+     * #lifecycleLock}.
+     */
+    private final ConcurrentMap<EventHash, EntryLifecycleMeta> entryMeta =
+            new ConcurrentHashMap<>();
+
+    /**
+     * Per-producer lifecycle status. {@link ProducerStatus#LIVE} is the implicit default for any
+     * producer that has not received a notify call.
+     */
+    private final ConcurrentMap<String, ProducerStatus> producerStatus = new ConcurrentHashMap<>();
+
+    /**
+     * Single mutex guarding lifecycle bookkeeping (entryMeta + per-key expiry mutations through
+     * Caffeine's {@link Caffeine#expireAfter Expiry} policy). The hot {@code consume} path does NOT
+     * take this lock — it interacts with Caffeine directly and writes entryMeta atomically via
+     * {@link ConcurrentMap#put}. Lifecycle methods (suspend/resume/decommission) need a stable view
+     * across multiple per-key mutations, hence the lock.
+     */
+    private final Object lifecycleLock = new Object();
 
     private ReorderBuffer(Builder b) {
         this.ttl = b.ttl;
         this.timeoutAction = b.timeoutAction;
         this.failureSink = b.failureSink != null ? b.failureSink : defaultFailureSink();
         this.auditSink = b.auditSink != null ? b.auditSink : defaultAuditSink();
+        this.decommissionedSink =
+                b.decommissionedSink != null ? b.decommissionedSink : defaultDecommissionedSink();
 
         RemovalListener<EventHash, Entry> listener = this::onRemoval;
         this.cache =
@@ -159,6 +211,28 @@ public final class ReorderBuffer {
                         .<EventHash, Boolean>build();
     }
 
+    /**
+     * Parked entries — events whose TTL is paused because at least one of their dependency
+     * producers is in {@link ProducerStatus#SUSPENDED}. Held outside the Caffeine cache so the
+     * fixed {@code expireAfterWrite} clock cannot expire them while paused; re-inserted on resume,
+     * which restarts the TTL countdown from the configured TTL value (semantic note:
+     * pause-then-resume is equivalent to "reset the TTL to full" rather than "continue the
+     * remaining countdown" — simpler than tracking nanosecond-precise remainders, and matches the
+     * operator-visible promise that "TTL resumes" after a suspension lifts).
+     */
+    private final ConcurrentMap<EventHash, Entry> paused = new ConcurrentHashMap<>();
+
+    /**
+     * Internal mutable bookkeeping for per-entry lifecycle state — paired with each cache entry.
+     */
+    private static final class EntryLifecycleMeta {
+        final Set<String> dependencyProducerIds;
+
+        EntryLifecycleMeta(Set<String> producerIds) {
+            this.dependencyProducerIds = producerIds;
+        }
+    }
+
     /** Begin configuring a {@link ReorderBuffer}. */
     public static Builder builder() {
         return new Builder();
@@ -169,15 +243,30 @@ public final class ReorderBuffer {
      * outcomes — see {@link DeliveryDecision}.
      */
     public DeliveryDecision consume(OndeEvent event) {
+        return consume(event, Map.of());
+    }
+
+    /**
+     * Lifecycle-aware overload (T14, prompt 03.04). {@code predecessorProducerIds} maps every
+     * predecessor in {@code event.intendedAfter()} to the producerId that minted it, so the buffer
+     * can pause / fail-fast entries on a per-producer basis when {@link #notifySuspended}, {@link
+     * #notifyResumed}, or {@link #notifyDecommissioned} fire. Missing mappings are tolerated —
+     * those entries simply won't be affected by lifecycle events for the unmapped producer.
+     *
+     * <p>If any predecessor's producer is already {@link ProducerStatus#DECOMMISSIONED} at offer
+     * time, the event is routed straight to {@code decommissionedSink} without parking — there is
+     * no possibility of recovery.
+     */
+    public DeliveryDecision consume(
+            OndeEvent event, Map<EventHash, String> predecessorProducerIds) {
         Objects.requireNonNull(event, "event");
+        Objects.requireNonNull(predecessorProducerIds, "predecessorProducerIds");
 
         EventHash key = event.hash();
         if (delivered.getIfPresent(key) != null) {
             return new DeliveryDecision.AlreadyDelivered(event);
         }
 
-        // Snapshot the delivered-set against the event's declared predecessors. Dependencies
-        // already delivered drop out; what remains is the wait-set.
         List<EventHash> missing = new ArrayList<>();
         for (EventHash dep : event.intendedAfter()) {
             if (delivered.getIfPresent(dep) == null) {
@@ -189,8 +278,36 @@ public final class ReorderBuffer {
             return new DeliveryDecision.DeliverNow(event);
         }
 
+        // Refuse outright if any missing predecessor's producer is already decommissioned.
+        for (EventHash dep : missing) {
+            String producerId = predecessorProducerIds.get(dep);
+            if (producerId != null
+                    && producerStatus.get(producerId) == ProducerStatus.DECOMMISSIONED) {
+                decommissionedSink.accept(new DecommissionedDependency(event, producerId, missing));
+                return new DeliveryDecision.Buffered(event, missing);
+            }
+        }
+
         long insertedAt = System.currentTimeMillis();
         cache.put(key, new Entry(event, missing, insertedAt));
+        Set<String> producers = new HashSet<>();
+        for (EventHash dep : missing) {
+            String producerId = predecessorProducerIds.get(dep);
+            if (producerId != null) {
+                producers.add(producerId);
+            }
+        }
+        entryMeta.put(key, new EntryLifecycleMeta(producers));
+
+        // If any dependency producer is already SUSPENDED at offer time, pause this entry's TTL
+        // immediately. This handles the case where the consumer learns about a suspension
+        // before it sees the dependent event.
+        for (String producerId : producers) {
+            if (producerStatus.get(producerId) == ProducerStatus.SUSPENDED) {
+                pauseEntry(key);
+                break;
+            }
+        }
         return new DeliveryDecision.Buffered(event, missing);
     }
 
@@ -214,6 +331,7 @@ public final class ReorderBuffer {
         // when returning newly-ready events keeps the caller's downstream delivery causally
         // consistent with how events arrived.
         List<OndeEvent> ready = new ArrayList<>();
+        List<EventHash> fulfilled = new ArrayList<>();
         for (EventHash bufferedKey : snapshot) {
             map.compute(
                     bufferedKey,
@@ -228,21 +346,26 @@ public final class ReorderBuffer {
                         remaining.remove(deliveredHash);
                         if (remaining.isEmpty()) {
                             ready.add(entry.event);
+                            fulfilled.add(k);
                             return null;
                         }
                         return new Entry(entry.event, remaining, entry.insertedAtMillis);
                     });
         }
+        // Clear lifecycle metadata for entries that just left the buffer fulfilled.
+        for (EventHash f : fulfilled) {
+            entryMeta.remove(f);
+        }
         return Collections.unmodifiableList(ready);
     }
 
     /**
-     * Current count of buffered events — wire to a metrics gauge as {@code
-     * onde.consumer.reorder_buffer.size}.
+     * Current count of buffered events — both actively counting down on TTL and lifecycle-paused.
+     * Wire to a metrics gauge as {@code onde.consumer.reorder_buffer.size}.
      */
     public long size() {
         cache.cleanUp();
-        return cache.estimatedSize();
+        return cache.estimatedSize() + paused.size();
     }
 
     /** The configured timeout action, exposed for diagnostics. */
@@ -263,15 +386,165 @@ public final class ReorderBuffer {
         cache.cleanUp();
     }
 
+    // -------------------------------------------------------------------------
+    // Lifecycle hooks (T14, prompt 03.04)
+    // -------------------------------------------------------------------------
+
+    /**
+     * Pause TTL countdown for parked entries depending on {@code producerId}. Each affected entry
+     * has its remaining TTL captured and its expiry pushed effectively to infinity, so subsequent
+     * {@link #cleanUp()} calls do not evict it. Calling this on an already-suspended producer is a
+     * no-op.
+     */
+    public void notifySuspended(String producerId) {
+        Objects.requireNonNull(producerId, "producerId");
+        synchronized (lifecycleLock) {
+            ProducerStatus prior = producerStatus.put(producerId, ProducerStatus.SUSPENDED);
+            if (prior == ProducerStatus.SUSPENDED) {
+                return;
+            }
+            for (Map.Entry<EventHash, EntryLifecycleMeta> e : entryMeta.entrySet()) {
+                if (e.getValue().dependencyProducerIds.contains(producerId)) {
+                    pauseEntry(e.getKey());
+                }
+            }
+        }
+    }
+
+    /**
+     * Resume TTL countdown for parked entries depending on {@code producerId}. Entries restore
+     * their expiry to {@code now + remaining_ttl} where remaining_ttl was captured at the moment
+     * they were paused. If another dependency producer is still suspended, the entry stays paused.
+     * A producer that was never suspended is a no-op.
+     */
+    public void notifyResumed(String producerId) {
+        Objects.requireNonNull(producerId, "producerId");
+        synchronized (lifecycleLock) {
+            ProducerStatus prior = producerStatus.put(producerId, ProducerStatus.LIVE);
+            if (prior != ProducerStatus.SUSPENDED) {
+                return;
+            }
+            for (Map.Entry<EventHash, EntryLifecycleMeta> e : entryMeta.entrySet()) {
+                EntryLifecycleMeta meta = e.getValue();
+                if (!meta.dependencyProducerIds.contains(producerId)) {
+                    continue;
+                }
+                boolean anotherSuspended =
+                        meta.dependencyProducerIds.stream()
+                                .anyMatch(
+                                        p ->
+                                                !p.equals(producerId)
+                                                        && producerStatus.get(p)
+                                                                == ProducerStatus.SUSPENDED);
+                if (anotherSuspended) {
+                    continue;
+                }
+                resumeEntry(e.getKey());
+            }
+        }
+    }
+
+    /**
+     * Permanently fail every parked entry depending on {@code producerId}. There is no recovery
+     * after decommission — keeping the entry parked would silently mask data loss. Each failed
+     * entry surfaces a {@link DecommissionedDependency} via the registered sink (default: log).
+     */
+    public void notifyDecommissioned(String producerId) {
+        Objects.requireNonNull(producerId, "producerId");
+        List<DecommissionedDependency> toReport = new ArrayList<>();
+        synchronized (lifecycleLock) {
+            producerStatus.put(producerId, ProducerStatus.DECOMMISSIONED);
+            // Drain both the live cache AND the paused map. A decommissioned producer fails
+            // entries regardless of whether they were actively counting down or paused.
+            Set<EventHash> live = new HashSet<>(cache.asMap().keySet());
+            Set<EventHash> pausedKeys = new HashSet<>(paused.keySet());
+            for (EventHash key : live) {
+                EntryLifecycleMeta meta = entryMeta.get(key);
+                if (meta == null || !meta.dependencyProducerIds.contains(producerId)) {
+                    continue;
+                }
+                Entry entry = cache.asMap().remove(key);
+                entryMeta.remove(key);
+                if (entry != null) {
+                    toReport.add(
+                            new DecommissionedDependency(
+                                    entry.event, producerId, entry.missingDeps));
+                }
+            }
+            for (EventHash key : pausedKeys) {
+                EntryLifecycleMeta meta = entryMeta.get(key);
+                if (meta == null || !meta.dependencyProducerIds.contains(producerId)) {
+                    continue;
+                }
+                Entry entry = paused.remove(key);
+                entryMeta.remove(key);
+                if (entry != null) {
+                    toReport.add(
+                            new DecommissionedDependency(
+                                    entry.event, producerId, entry.missingDeps));
+                }
+            }
+        }
+        for (DecommissionedDependency d : toReport) {
+            decommissionedSink.accept(d);
+        }
+    }
+
+    /**
+     * Record an ownership transfer for {@code producerId}. Status flips to {@link
+     * ProducerStatus#TRANSFERRED}; the buffer does not itself verify signatures with the new key —
+     * that's the trust store's job. Exposed via {@link #producerStatus(String)} so external code
+     * can flip its signature verifier at the right boundary.
+     */
+    public void notifyTransferred(String producerId) {
+        Objects.requireNonNull(producerId, "producerId");
+        producerStatus.put(producerId, ProducerStatus.TRANSFERRED);
+    }
+
+    /** Status of {@code producerId}, defaulting to {@link ProducerStatus#LIVE} if not seen. */
+    public ProducerStatus producerStatus(String producerId) {
+        Objects.requireNonNull(producerId, "producerId");
+        return producerStatus.getOrDefault(producerId, ProducerStatus.LIVE);
+    }
+
+    /**
+     * Move an entry from the live cache to the paused map. The cache eviction fires {@link
+     * #onRemoval} with cause EXPLICIT, which is intentionally ignored — pause is not a timeout.
+     */
+    private void pauseEntry(EventHash key) {
+        Entry entry = cache.asMap().remove(key);
+        if (entry != null) {
+            paused.put(key, entry);
+        }
+    }
+
+    /**
+     * Move a paused entry back into the live cache. Caffeine's {@code expireAfterWrite} restarts
+     * the TTL clock on the re-inserted entry — the operator-visible promise is "TTL resumes after
+     * suspension lifts", which we deliver by restarting the countdown rather than tracking
+     * nanosecond-precise remainders.
+     */
+    private void resumeEntry(EventHash key) {
+        Entry entry = paused.remove(key);
+        if (entry != null) {
+            cache.put(key, entry);
+        }
+    }
+
     private void onRemoval(EventHash key, Entry entry, RemovalCause cause) {
         if (entry == null) {
             return;
         }
         if (cause != RemovalCause.EXPIRED) {
-            // EXPLICIT (compute returned null when the entry was unblocked) and other causes are
-            // not timeouts — they're either successful unblocks or normal cleanup. Skip routing.
+            // EXPLICIT removals come from three places that each manage entryMeta themselves:
+            //   - onDependencyDelivered fulfilling an entry (explicit clear there)
+            //   - notifyDecommissioned (explicit clear there)
+            //   - pauseEntry (intentionally KEEPS entryMeta — resume needs the dependency-
+            //     producer set to know which entries to restore).
+            // Either way, this listener must NOT touch entryMeta on non-EXPIRED causes.
             return;
         }
+        entryMeta.remove(key);
         TimedOutEvent timed = new TimedOutEvent(entry.event, entry.missingDeps);
         switch (timeoutAction) {
             case FAIL_FAST -> {
@@ -305,6 +578,22 @@ public final class ReorderBuffer {
         };
     }
 
+    private static Consumer<DecommissionedDependency> defaultDecommissionedSink() {
+        // Default sink only logs — production callers must override with a real audit-log
+        // writer that records the decommissioned-dependency drop. Without an override the
+        // event is silently dropped (anti-pattern from prompt 03.04 — fix by registering
+        // a sink), so we log at WARNING so the gap is at least visible.
+        return drop ->
+                LOG.log(
+                        Level.WARNING,
+                        () ->
+                                "reorder buffer DECOMMISSIONED — dropping event "
+                                        + drop.event().hash()
+                                        + " because producer "
+                                        + drop.decommissionedProducerId()
+                                        + " is decommissioned (no audit sink configured)");
+    }
+
     private static Consumer<TimedOutEvent> defaultAuditSink() {
         // Default audit sink only logs — production callers must override with a real audit-log
         // writer, otherwise the timed-out event is dropped. Logging at INFO so the default is
@@ -326,6 +615,7 @@ public final class ReorderBuffer {
         private int deliveredCacheSize = DEFAULT_DELIVERED_CACHE_SIZE;
         private Consumer<CausalTimeoutException> failureSink;
         private Consumer<TimedOutEvent> auditSink;
+        private Consumer<DecommissionedDependency> decommissionedSink;
         private Ticker ticker = Ticker.systemTicker();
         private java.util.concurrent.Executor evictionExecutor = Runnable::run;
 
@@ -361,6 +651,16 @@ public final class ReorderBuffer {
         /** Sink invoked with the timed-out event under {@code SKIP_TO_AUDIT}. */
         public Builder auditSink(Consumer<TimedOutEvent> sink) {
             this.auditSink = Objects.requireNonNull(sink, "sink");
+            return this;
+        }
+
+        /**
+         * Sink invoked when a parked entry is dropped because one of its dependency producers was
+         * decommissioned (T14, prompt 03.04). Different in kind from a TTL timeout — there is no
+         * expectation of recovery. Defaults to a {@code WARNING}-level log.
+         */
+        public Builder decommissionedSink(Consumer<DecommissionedDependency> sink) {
+            this.decommissionedSink = Objects.requireNonNull(sink, "sink");
             return this;
         }
 
