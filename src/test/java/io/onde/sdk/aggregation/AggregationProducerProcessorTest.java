@@ -154,7 +154,12 @@ class AggregationProducerProcessorTest {
 
         // Boot a fresh processor — partial state survives via RocksDB.
         AggregationProducerProcessor processor = newProcessor();
-        processor.recover();
+        AggregationProducerProcessor.RecoveryReport firstReport = processor.recover();
+
+        assertThat(firstReport.totalPartialsScanned()).isEqualTo(1);
+        assertThat(firstReport.completePartialsFound()).isEqualTo(1);
+        assertThat(firstReport.successfullyEmitted()).isEqualTo(1);
+        assertThat(firstReport.failures()).isEmpty();
 
         assertThat(handlerInvocations.get())
                 .as("recover() must invoke the handler for the complete window")
@@ -167,7 +172,8 @@ class AggregationProducerProcessorTest {
                 .isEmpty();
 
         // A subsequent recover() is a no-op — partial state is gone.
-        processor.recover();
+        AggregationProducerProcessor.RecoveryReport secondReport = processor.recover();
+        assertThat(secondReport.totalPartialsScanned()).isZero();
         assertThat(handlerInvocations.get()).as("second recover() is a no-op").isEqualTo(1);
         assertThat(countOutputEvents()).isEqualTo(1);
     }
@@ -204,7 +210,11 @@ class AggregationProducerProcessorTest {
         partialStore.put(new PartialState("order-3", Map.of(FRAUD, fraud, PAYMENT, payment)));
 
         AggregationProducerProcessor processor = newProcessor();
-        processor.recover();
+        AggregationProducerProcessor.RecoveryReport report = processor.recover();
+        assertThat(report.successfullyEmitted())
+                .as("recover() reports success even when dedup absorbs the duplicate")
+                .isEqualTo(1);
+        assertThat(report.failures()).isEmpty();
 
         // Handler IS re-invoked (processor doesn't know dedup will hit until it tries the write),
         // but the producer's dedup index ensures no second event lands on the chain. The whole
@@ -291,6 +301,90 @@ class AggregationProducerProcessorTest {
         byte[] expected = md.digest();
 
         assertThat(computed).isEqualTo(expected);
+    }
+
+    // -------------------------------------------------------------------------
+    // (5) Audit-fix coverage — recover() fail-isolation (audit fix 3.7)
+    // -------------------------------------------------------------------------
+
+    @Test
+    @DisplayName(
+            "recover() continues after a per-partial failure — surviving partials still emit, and"
+                    + " the failure is reported in the RecoveryReport (audit fix 3.7)")
+    void recoverContinuesAfterPartialFailure() throws Exception {
+        // Three complete partials; the second one's handler will throw. Pre-fix, the throw
+        // propagated and the third partial never got a chance to emit. Post-fix, recover()
+        // isolates per partial and surfaces the failure via the report.
+        OndeEvent fraudA = synthEvent("order-A");
+        OndeEvent paymentA = synthEvent("order-A");
+        OndeEvent fraudBoom = synthEvent("order-BOOM");
+        OndeEvent paymentBoom = synthEvent("order-BOOM");
+        OndeEvent fraudC = synthEvent("order-C");
+        OndeEvent paymentC = synthEvent("order-C");
+
+        partialStore.put(new PartialState("order-A", Map.of(FRAUD, fraudA, PAYMENT, paymentA)));
+        partialStore.put(
+                new PartialState("order-BOOM", Map.of(FRAUD, fraudBoom, PAYMENT, paymentBoom)));
+        partialStore.put(new PartialState("order-C", Map.of(FRAUD, fraudC, PAYMENT, paymentC)));
+
+        java.util.concurrent.atomic.AtomicInteger throwingHandlerCalls =
+                new java.util.concurrent.atomic.AtomicInteger();
+        AggregationProducerProcessor processor =
+                AggregationProducerProcessor.builder()
+                        .inputs(List.of(FRAUD, PAYMENT))
+                        .output(OUTPUT)
+                        .producer(outputProducer)
+                        .partialStore(partialStore, /* ownsStore */ false)
+                        .correlationKeyExtractor(
+                                event -> new String(event.payload(), StandardCharsets.UTF_8))
+                        .handler(
+                                inputs -> {
+                                    throwingHandlerCalls.incrementAndGet();
+                                    String key =
+                                            new String(
+                                                    inputs.get(FRAUD).payload(),
+                                                    StandardCharsets.UTF_8);
+                                    if ("order-BOOM".equals(key)) {
+                                        throw new RuntimeException("simulated handler failure");
+                                    }
+                                    return ("ok:" + key).getBytes(StandardCharsets.UTF_8);
+                                })
+                        .build();
+
+        AggregationProducerProcessor.RecoveryReport report = processor.recover();
+
+        assertThat(report.totalPartialsScanned())
+                .as("recover() must scan every persisted partial regardless of failures")
+                .isEqualTo(3);
+        assertThat(report.completePartialsFound()).isEqualTo(3);
+        assertThat(report.successfullyEmitted())
+                .as("two of three partials emit successfully despite the middle one failing")
+                .isEqualTo(2);
+        assertThat(report.failures())
+                .as("the failed partial surfaces with its correlation key + cause")
+                .hasSize(1);
+        AggregationProducerProcessor.RecoveryFailure failure = report.failures().get(0);
+        assertThat(failure.correlationKey()).isEqualTo("order-BOOM");
+        assertThat(failure.cause()).isInstanceOf(RuntimeException.class);
+        assertThat(failure.reason()).contains("simulated handler failure");
+
+        // Two output events on the chain (order-A + order-C); order-BOOM's partial is retained
+        // for the next recover() attempt.
+        assertThat(countOutputEvents())
+                .as("only the successful partials write to the output chain")
+                .isEqualTo(2L);
+        assertThat(partialStore.get("order-A"))
+                .as("order-A's partial state was cleared on success")
+                .isEmpty();
+        assertThat(partialStore.get("order-C"))
+                .as("order-C's partial state was cleared on success")
+                .isEmpty();
+        assertThat(partialStore.get("order-BOOM"))
+                .as("order-BOOM's partial state must be RETAINED so the next recover() can retry")
+                .isPresent();
+        assertThat(throwingHandlerCalls.get())
+                .as("handler was invoked exactly once per complete partial")
+                .isEqualTo(3);
     }
 
     // -------------------------------------------------------------------------

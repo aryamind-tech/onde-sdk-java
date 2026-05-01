@@ -217,13 +217,17 @@ class LifecycleAcceptanceTest {
         assertThat(buffer.size()).as("buffer drained — no entry remains parked").isZero();
 
         // After decommission, a NEW offer that depends on P must be refused immediately —
-        // never parked, never re-attempted.
+        // never parked, never re-attempted. Surfaced as DroppedDecommissioned so callers can
+        // distinguish "drained to sink" from "buffered, awaiting deps."
         OndeEvent another =
                 producer.write().payload("late".getBytes()).intendedAfter(a.hash()).send();
         DeliveryDecision lateDecision = buffer.consume(another, Map.of(a.hash(), PRODUCER));
         assertThat(lateDecision)
-                .as("post-decommission, new dependent events are not parked silently")
-                .isInstanceOf(DeliveryDecision.Buffered.class);
+                .as("post-decommission, new dependent events surface as DroppedDecommissioned")
+                .isInstanceOf(DeliveryDecision.DroppedDecommissioned.class);
+        assertThat(((DeliveryDecision.DroppedDecommissioned) lateDecision).producerId())
+                .as("DroppedDecommissioned carries the offending producerId for audit routing")
+                .isEqualTo(PRODUCER);
         assertThat(failed)
                 .as("the late offer also fires the decommissioned sink rather than being dropped")
                 .hasSize(2);

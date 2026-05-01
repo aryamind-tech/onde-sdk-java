@@ -138,10 +138,20 @@ public final class AggregationProducerProcessor implements AutoCloseable {
      * output re-written through the dedup-aware producer; the partial state is cleared on success.
      * Incomplete windows are left in place — subsequent input events will fill them.
      *
+     * <p>Failures are isolated per partial: an exception emitting one window does NOT prevent the
+     * remaining windows from being processed. The returned {@link RecoveryReport} carries counters
+     * and a per-failure list so the caller can decide whether to alert / retry / abort.
+     *
      * <p>Call once at startup, before {@link #onInputEvent(String, OndeEvent)}.
      */
-    public void recover() throws IOException {
+    public RecoveryReport recover() {
+        int total = 0;
+        int complete = 0;
+        int succeeded = 0;
+        List<RecoveryFailure> failures = new ArrayList<>();
+
         for (PartialState state : partialStore.all()) {
+            total++;
             if (!state.isComplete(inputs.size())) {
                 LOG.log(
                         Level.FINE,
@@ -155,11 +165,54 @@ public final class AggregationProducerProcessor implements AutoCloseable {
                                         + " inputs — leaving for runtime to complete");
                 continue;
             }
-            // Re-emit through the same path as a freshly-completed window. The producer's dedup
-            // absorbs any duplicate.
-            synchronized (lockFor(state.correlationKey())) {
-                emitOutput(state);
+            complete++;
+            try {
+                // Re-emit through the same path as a freshly-completed window. The producer's
+                // dedup absorbs any duplicate output that was already written before the crash.
+                synchronized (lockFor(state.correlationKey())) {
+                    emitOutput(state);
+                }
+                succeeded++;
+            } catch (Exception e) {
+                LOG.log(
+                        Level.WARNING,
+                        e,
+                        () ->
+                                "recover: failed to emit complete window "
+                                        + state.correlationKey()
+                                        + " — partial state retained for next recover() attempt");
+                failures.add(
+                        new RecoveryFailure(
+                                state.correlationKey(),
+                                e.getClass().getSimpleName() + ": " + e.getMessage(),
+                                e));
+                // Continue processing remaining partials.
             }
+        }
+
+        return new RecoveryReport(total, complete, succeeded, List.copyOf(failures));
+    }
+
+    /**
+     * Outcome of a {@link #recover()} call. Carries enough counters to drive a "did we fully
+     * recover?" decision plus a per-failure list for diagnostics / alerting.
+     */
+    public record RecoveryReport(
+            int totalPartialsScanned,
+            int completePartialsFound,
+            int successfullyEmitted,
+            List<RecoveryFailure> failures) {
+        public RecoveryReport {
+            failures = List.copyOf(failures);
+        }
+    }
+
+    /** One per-window failure surfaced through {@link RecoveryReport#failures()}. */
+    public record RecoveryFailure(String correlationKey, String reason, Throwable cause) {
+        public RecoveryFailure {
+            Objects.requireNonNull(correlationKey, "correlationKey");
+            Objects.requireNonNull(reason, "reason");
+            Objects.requireNonNull(cause, "cause");
         }
     }
 

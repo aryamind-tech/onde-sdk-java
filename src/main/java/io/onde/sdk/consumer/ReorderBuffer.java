@@ -75,6 +75,17 @@ public final class ReorderBuffer {
     /** Default delivered-set capacity — bounded to keep memory flat under hot streams. */
     public static final int DEFAULT_DELIVERED_CACHE_SIZE = 100_000;
 
+    /**
+     * Default cap on the {@code paused} map (entries whose TTL is frozen because a dependency
+     * producer is suspended). A producer that suspends and never resumes would otherwise leak
+     * parked entries indefinitely; the cap surfaces overflow via {@code decommissionedSink} with a
+     * {@code "paused-overflow"} producerId so operators see the back-pressure.
+     */
+    public static final int DEFAULT_MAX_PAUSED_ENTRIES = 10_000;
+
+    /** Synthetic producer-id used in the overflow {@link DecommissionedDependency}. */
+    private static final String PAUSED_OVERFLOW_SENTINEL = "paused-overflow";
+
     /** Configurable behaviour when a buffered event's TTL elapses. */
     public enum TimeoutAction {
         /** Raise {@link CausalTimeoutException} via the failure sink. No event is delivered. */
@@ -137,6 +148,22 @@ public final class ReorderBuffer {
                 Objects.requireNonNull(event, "event");
             }
         }
+
+        /**
+         * Returned when a predecessor's producer is already in {@link
+         * ProducerStatus#DECOMMISSIONED} at offer time. The event has been drained to the {@code
+         * decommissionedSink} (with the matching producerId) and is NOT parked in the buffer —
+         * there is no future {@link ReorderBuffer#onDependencyDelivered(EventHash)} call that can
+         * release it. Callers must treat this outcome as terminal: the event is no longer the
+         * buffer's responsibility, and any audit / DLQ handling has already fired through the sink.
+         */
+        record DroppedDecommissioned(OndeEvent event, String producerId)
+                implements DeliveryDecision {
+            public DroppedDecommissioned {
+                Objects.requireNonNull(event, "event");
+                Objects.requireNonNull(producerId, "producerId");
+            }
+        }
     }
 
     /** A buffered event that exceeded the TTL before its predecessors arrived. */
@@ -162,6 +189,7 @@ public final class ReorderBuffer {
     private final Consumer<TimedOutEvent> auditSink;
     private final Consumer<DecommissionedDependency> decommissionedSink;
     private final Duration ttl;
+    private final int maxPausedEntries;
 
     /**
      * Per-entry lifecycle metadata kept beside the Caffeine cache (the {@link Entry} record is
@@ -194,6 +222,7 @@ public final class ReorderBuffer {
         this.auditSink = b.auditSink != null ? b.auditSink : defaultAuditSink();
         this.decommissionedSink =
                 b.decommissionedSink != null ? b.decommissionedSink : defaultDecommissionedSink();
+        this.maxPausedEntries = b.maxPausedEntries;
 
         RemovalListener<EventHash, Entry> listener = this::onRemoval;
         this.cache =
@@ -284,7 +313,7 @@ public final class ReorderBuffer {
             if (producerId != null
                     && producerStatus.get(producerId) == ProducerStatus.DECOMMISSIONED) {
                 decommissionedSink.accept(new DecommissionedDependency(event, producerId, missing));
-                return new DeliveryDecision.Buffered(event, missing);
+                return new DeliveryDecision.DroppedDecommissioned(event, producerId);
             }
         }
 
@@ -302,10 +331,17 @@ public final class ReorderBuffer {
         // If any dependency producer is already SUSPENDED at offer time, pause this entry's TTL
         // immediately. This handles the case where the consumer learns about a suspension
         // before it sees the dependent event.
-        for (String producerId : producers) {
-            if (producerStatus.get(producerId) == ProducerStatus.SUSPENDED) {
-                pauseEntry(key);
-                break;
+        //
+        // The check + pauseEntry pair runs under lifecycleLock so a concurrent notifyResumed
+        // cannot interleave between "saw SUSPENDED" and "moved to paused" — otherwise the
+        // resume would no-op (entry not yet in paused) and our pauseEntry would strand the
+        // entry in paused with the producer LIVE. See finding 6.2.
+        synchronized (lifecycleLock) {
+            for (String producerId : producers) {
+                if (producerStatus.get(producerId) == ProducerStatus.SUSPENDED) {
+                    pauseEntry(key);
+                    break;
+                }
             }
         }
         return new DeliveryDecision.Buffered(event, missing);
@@ -510,12 +546,25 @@ public final class ReorderBuffer {
     /**
      * Move an entry from the live cache to the paused map. The cache eviction fires {@link
      * #onRemoval} with cause EXPLICIT, which is intentionally ignored — pause is not a timeout.
+     *
+     * <p>If the {@code paused} map is at capacity, refuse the new pause and surface the entry via
+     * {@code decommissionedSink} with the {@link #PAUSED_OVERFLOW_SENTINEL} producerId. The entry
+     * is dropped (no longer in cache, never made it to paused) — this is preferable to an unbounded
+     * leak when a producer suspends and never resumes.
      */
     private void pauseEntry(EventHash key) {
         Entry entry = cache.asMap().remove(key);
-        if (entry != null) {
-            paused.put(key, entry);
+        if (entry == null) {
+            return;
         }
+        if (paused.size() >= maxPausedEntries) {
+            entryMeta.remove(key);
+            decommissionedSink.accept(
+                    new DecommissionedDependency(
+                            entry.event(), PAUSED_OVERFLOW_SENTINEL, List.of()));
+            return;
+        }
+        paused.put(key, entry);
     }
 
     /**
@@ -613,6 +662,7 @@ public final class ReorderBuffer {
         private Duration ttl = DEFAULT_TTL;
         private TimeoutAction timeoutAction = TimeoutAction.FAIL_FAST;
         private int deliveredCacheSize = DEFAULT_DELIVERED_CACHE_SIZE;
+        private int maxPausedEntries = DEFAULT_MAX_PAUSED_ENTRIES;
         private Consumer<CausalTimeoutException> failureSink;
         private Consumer<TimedOutEvent> auditSink;
         private Consumer<DecommissionedDependency> decommissionedSink;
@@ -623,7 +673,11 @@ public final class ReorderBuffer {
 
         /** Buffer TTL — events whose predecessors don't arrive within this window time out. */
         public Builder ttl(Duration ttl) {
-            this.ttl = Objects.requireNonNull(ttl, "ttl");
+            Objects.requireNonNull(ttl, "ttl");
+            if (ttl.isNegative() || ttl.isZero()) {
+                throw new IllegalArgumentException("ttl must be positive: " + ttl);
+            }
+            this.ttl = ttl;
             return this;
         }
 
@@ -639,6 +693,20 @@ public final class ReorderBuffer {
                 throw new IllegalArgumentException("deliveredCacheSize must be > 0");
             }
             this.deliveredCacheSize = size;
+            return this;
+        }
+
+        /**
+         * Cap on the number of TTL-paused entries (events whose TTL is frozen because a dependency
+         * producer is suspended). Overflow surfaces via {@code decommissionedSink} with the {@code
+         * "paused-overflow"} sentinel producerId — the entry is dropped, never parked. Defaults to
+         * {@link #DEFAULT_MAX_PAUSED_ENTRIES}.
+         */
+        public Builder maxPausedEntries(int max) {
+            if (max <= 0) {
+                throw new IllegalArgumentException("maxPausedEntries must be positive: " + max);
+            }
+            this.maxPausedEntries = max;
             return this;
         }
 

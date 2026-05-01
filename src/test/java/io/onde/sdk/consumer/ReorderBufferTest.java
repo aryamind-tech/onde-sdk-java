@@ -1,6 +1,7 @@
 package io.onde.sdk.consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.github.benmanes.caffeine.cache.Ticker;
 import io.onde.core.event.EventHash;
@@ -190,6 +191,209 @@ class ReorderBufferTest {
         assertThat(captured.get().event()).isEqualTo(b);
         assertThat(captured.get().missingDependencies()).containsExactly(a.hash());
         assertThat(buffer.size()).isZero();
+    }
+
+    // -------------------------------------------------------------------------
+    // (6) Audit-fix coverage — DroppedDecommissioned, paused-cap, race fix, ttl validation
+    // -------------------------------------------------------------------------
+
+    @Test
+    @DisplayName(
+            "consume() returns DroppedDecommissioned when a predecessor producer is already"
+                    + " decommissioned (audit fix 1.2 / 3.4 / 6.1)")
+    void consumeReturnsDroppedDecommissionedOnDecommissionedProducer() {
+        java.util.List<ReorderBuffer.DecommissionedDependency> drained =
+                new java.util.ArrayList<>();
+        ReorderBuffer buffer =
+                ReorderBuffer.builder()
+                        .timeoutAction(ReorderBuffer.TimeoutAction.SKIP_TO_AUDIT)
+                        .decommissionedSink(drained::add)
+                        .build();
+
+        OndeEvent dep = event("dep", List.of());
+        OndeEvent waiter = event("wait", List.of(dep.hash()));
+        String producerId = "P-decommissioned";
+
+        // Decommission BEFORE the dependent event is offered.
+        buffer.notifyDecommissioned(producerId);
+
+        DeliveryDecision decision =
+                buffer.consume(waiter, java.util.Map.of(dep.hash(), producerId));
+
+        assertThat(decision)
+                .as(
+                        "audit fix: consume() must return DroppedDecommissioned when predecessor's"
+                                + " producer is already decommissioned — NOT a misleading Buffered")
+                .isInstanceOf(ReorderBuffer.DeliveryDecision.DroppedDecommissioned.class);
+        ReorderBuffer.DeliveryDecision.DroppedDecommissioned dropped =
+                (ReorderBuffer.DeliveryDecision.DroppedDecommissioned) decision;
+        assertThat(dropped.event()).isEqualTo(waiter);
+        assertThat(dropped.producerId()).isEqualTo(producerId);
+
+        assertThat(drained)
+                .as("the decommissioned sink must also fire so audit / DLQ pipelines see the event")
+                .hasSize(1);
+        assertThat(drained.get(0).event()).isEqualTo(waiter);
+        assertThat(drained.get(0).decommissionedProducerId()).isEqualTo(producerId);
+
+        assertThat(buffer.size())
+                .as("DroppedDecommissioned must NOT park the entry — it's terminal")
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("paused map respects maxPausedEntries — overflow surfaces via decommissionedSink")
+    void pausedMapRespectsMaxEntries() {
+        int cap = 3;
+        java.util.List<ReorderBuffer.DecommissionedDependency> drained =
+                new java.util.ArrayList<>();
+        ReorderBuffer buffer =
+                ReorderBuffer.builder()
+                        .timeoutAction(ReorderBuffer.TimeoutAction.SKIP_TO_AUDIT)
+                        .maxPausedEntries(cap)
+                        .decommissionedSink(drained::add)
+                        .build();
+
+        String producerId = "P-suspended";
+        // Suspend the producer BEFORE offering events so each consume immediately tries to pause.
+        buffer.notifySuspended(producerId);
+
+        // First `cap` events fit in paused.
+        for (int i = 0; i < cap; i++) {
+            OndeEvent dep = event("dep-" + i, List.of());
+            OndeEvent waiter = event("wait-" + i, List.of(dep.hash()));
+            DeliveryDecision decision =
+                    buffer.consume(waiter, java.util.Map.of(dep.hash(), producerId));
+            assertThat(decision).isInstanceOf(ReorderBuffer.DeliveryDecision.Buffered.class);
+        }
+        assertThat(buffer.size())
+                .as("first " + cap + " entries must be parked in the paused map")
+                .isEqualTo((long) cap);
+        assertThat(drained).as("no overflow yet").isEmpty();
+
+        // The (cap+1)th event overflows — surfaces via decommissionedSink with the overflow
+        // sentinel producerId, NOT parked.
+        OndeEvent depOverflow = event("dep-overflow", List.of());
+        OndeEvent waiterOverflow = event("wait-overflow", List.of(depOverflow.hash()));
+        DeliveryDecision overflowDecision =
+                buffer.consume(waiterOverflow, java.util.Map.of(depOverflow.hash(), producerId));
+        assertThat(overflowDecision).isInstanceOf(ReorderBuffer.DeliveryDecision.Buffered.class);
+
+        assertThat(drained)
+                .as("overflow must surface via decommissionedSink with the paused-overflow flag")
+                .hasSize(1);
+        assertThat(drained.get(0).event()).isEqualTo(waiterOverflow);
+        assertThat(drained.get(0).decommissionedProducerId()).isEqualTo("paused-overflow");
+        assertThat(buffer.size())
+                .as("overflow entry must NOT inflate the paused map past the cap")
+                .isEqualTo((long) cap);
+    }
+
+    @Test
+    @DisplayName(
+            "consume() and notifyResumed() are linearizable under contention — no entry stranded"
+                    + " in paused after resume completes (audit fix 6.2)")
+    void consumeAndNotifyResumedAreLinearizable() throws Exception {
+        // The fix is the lifecycleLock around the post-put suspension check inside consume().
+        // The hazard: if notifyResumed runs between consume's "saw SUSPENDED" check and its
+        // pauseEntry call, the entry gets stranded in paused while the producer is LIVE.
+        //
+        // Stress-test the (now-fixed) interleaving with many trials. The invariant we check is
+        // that AFTER both threads complete, advancing the ticker past the TTL evicts the entry.
+        // A stranded entry would stay in paused (TTL frozen) and never time out.
+        final int trials = 100;
+        for (int trial = 0; trial < trials; trial++) {
+            TestTicker ticker = new TestTicker();
+            java.util.concurrent.atomic.AtomicReference<TimedOutEvent> timedOut =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            ReorderBuffer buffer =
+                    ReorderBuffer.builder()
+                            .ttl(Duration.ofMillis(100))
+                            .timeoutAction(ReorderBuffer.TimeoutAction.SKIP_TO_AUDIT)
+                            .ticker(ticker)
+                            .evictionExecutor(Runnable::run)
+                            .auditSink(timedOut::set)
+                            .build();
+
+            String producerId = "P-trial-" + trial;
+            OndeEvent dep = event("dep-" + trial, List.of());
+            OndeEvent waiter = event("wait-" + trial, List.of(dep.hash()));
+            java.util.Map<EventHash, String> deps = java.util.Map.of(dep.hash(), producerId);
+
+            buffer.notifySuspended(producerId);
+
+            java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(2);
+            Thread t1 =
+                    Thread.ofPlatform()
+                            .start(
+                                    () -> {
+                                        try {
+                                            start.await();
+                                            buffer.consume(waiter, deps);
+                                        } catch (InterruptedException ie) {
+                                            Thread.currentThread().interrupt();
+                                        } finally {
+                                            done.countDown();
+                                        }
+                                    });
+            Thread t2 =
+                    Thread.ofPlatform()
+                            .start(
+                                    () -> {
+                                        try {
+                                            start.await();
+                                            buffer.notifyResumed(producerId);
+                                        } catch (InterruptedException ie) {
+                                            Thread.currentThread().interrupt();
+                                        } finally {
+                                            done.countDown();
+                                        }
+                                    });
+            start.countDown();
+            done.await(2, java.util.concurrent.TimeUnit.SECONDS);
+            t1.join(2_000);
+            t2.join(2_000);
+
+            assertThat(buffer.producerStatus(producerId))
+                    .as("trial " + trial + ": producer must be LIVE after notifyResumed completes")
+                    .isEqualTo(ReorderBuffer.ProducerStatus.LIVE);
+
+            // Critical invariant: if the entry is anywhere, advancing the ticker must time it
+            // out. The bug pre-fix would leave the entry stranded in `paused` (TTL frozen),
+            // and the cleanUp would NOT fire the audit sink.
+            ticker.advance(Duration.ofSeconds(1));
+            buffer.cleanUp();
+
+            // Entry either timed out (was in cache, TTL fired) or was never inserted (never
+            // happened in this test — consume always succeeds). It must NOT be stranded in
+            // paused — verified by size() == 0 after the advance + cleanUp.
+            assertThat(buffer.size())
+                    .as(
+                            "trial "
+                                    + trial
+                                    + ": after resume + ticker advance, no entry may be stranded"
+                                    + " (audit fix 6.2 — lifecycleLock on consume's pause path)")
+                    .isZero();
+        }
+    }
+
+    @Test
+    @DisplayName("Builder.ttl() rejects zero and negative durations (audit fix 8.1)")
+    void builderRejectsZeroOrNegativeTtl() {
+        assertThatThrownBy(() -> ReorderBuffer.builder().ttl(Duration.ZERO))
+                .as("zero TTL must be rejected at builder time, not on first eviction")
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("ttl must be positive");
+
+        assertThatThrownBy(() -> ReorderBuffer.builder().ttl(Duration.ofSeconds(-1)))
+                .as("negative TTL must be rejected at builder time")
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("ttl must be positive");
+
+        // Sanity — a positive TTL still works.
+        ReorderBuffer.Builder ok = ReorderBuffer.builder().ttl(Duration.ofMillis(1));
+        assertThat(ok).isNotNull();
     }
 
     // -------------------------------------------------------------------------
