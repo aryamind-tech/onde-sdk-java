@@ -11,6 +11,8 @@ permissive.
 
 ## Status
 
+v1 launch. Apache 2.0 (open). Java SDK.
+
 `0.1.0-SNAPSHOT`. Surface API only — the annotations, event types, and
 package layout described in section T33 of the Onde technical
 specification. Network protocol, runtime wiring, and gRPC transport
