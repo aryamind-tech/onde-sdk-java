@@ -1,10 +1,10 @@
 package io.onde.sdk.compound;
 
-import io.onde.core.compound.CompoundEventCodec;
-import io.onde.core.compound.CompoundEventCodec.SubEventInput;
-import io.onde.core.event.EventHash;
-import io.onde.core.event.OndeEvent;
-import io.onde.core.producer.WriteResult;
+import io.onde.protocol.compound.CompoundEventCodec;
+import io.onde.protocol.compound.CompoundEventCodec.SubEventInput;
+import io.onde.protocol.event.EventHash;
+import io.onde.protocol.event.OndeEvent;
+import io.onde.protocol.producer.WriteResult;
 import io.onde.sdk.causal.CausalContext;
 import io.onde.sdk.producer.EventProducer;
 import java.io.IOException;
@@ -15,8 +15,8 @@ import java.util.Objects;
 /**
  * Fluent builder for {@link CompoundEvent} writes (T22, prompt 03.05). The builder accumulates
  * sub-events in insertion order; {@link #send()} encodes them as one {@link
- * io.onde.core.compound.proto.CompoundPayload}, hands the bytes to the underlying {@link
- * io.onde.core.producer.ProducerContext}, and the standard single-CAS commit path gives the atomic
+ * io.onde.protocol.compound.proto.CompoundPayload}, hands the bytes to the underlying {@link
+ * io.onde.store.producer.ProducerContext}, and the standard single-CAS commit path gives the atomic
  * semantics — either every sub-event is on the chain, or none of them.
  *
  * <p>Usage:
@@ -42,14 +42,14 @@ import java.util.Objects;
  *
  * <p>Like {@link io.onde.sdk.producer.EventProducer.WriteRequestBuilder}, the compound builder
  * folds in {@link CausalContext#currentCausalHashes()} when {@link #intendedAfter} is not called
- * explicitly. Pass {@link io.onde.core.compound.SubEventReference#toEventHash()} to declare causal
+ * explicitly. Pass {@link io.onde.protocol.compound.SubEventReference#toEventHash()} to declare causal
  * dependence on a specific sub-event of an upstream compound — the synthetic 32-byte hash fits the
  * regular {@code intendedAfter} list without changing chain semantics.
  *
  * <h2>Threading</h2>
  *
  * <p>The builder is not thread-safe — construct one per write. The single-writer constraint
- * inherited from {@link io.onde.core.producer.ProducerContext} still applies at {@code send()}.
+ * inherited from {@link io.onde.store.producer.ProducerContext} still applies at {@code send()}.
  */
 public final class CompoundWriteBuilder {
 

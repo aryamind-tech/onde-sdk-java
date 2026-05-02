@@ -1,7 +1,7 @@
 package io.onde.sdk.aggregation;
 
-import io.onde.core.event.EventHash;
-import io.onde.core.event.OndeEvent;
+import io.onde.protocol.event.EventHash;
+import io.onde.protocol.event.OndeEvent;
 import io.onde.sdk.producer.EventProducer;
 import java.io.IOException;
 import java.security.MessageDigest;

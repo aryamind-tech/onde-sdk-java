@@ -1,6 +1,6 @@
 package io.onde.sdk.causal;
 
-import io.onde.core.event.EventHash;
+import io.onde.protocol.event.EventHash;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;

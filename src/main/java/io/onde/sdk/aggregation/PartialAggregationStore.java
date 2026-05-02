@@ -1,7 +1,7 @@
 package io.onde.sdk.aggregation;
 
-import io.onde.core.codec.OndeEventCodec;
-import io.onde.core.event.OndeEvent;
+import io.onde.protocol.codec.OndeEventCodec;
+import io.onde.protocol.event.OndeEvent;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;

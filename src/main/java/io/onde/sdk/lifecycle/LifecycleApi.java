@@ -1,6 +1,6 @@
 package io.onde.sdk.lifecycle;
 
-import io.onde.core.event.OndeEvent;
+import io.onde.protocol.event.OndeEvent;
 import java.io.IOException;
 import java.security.PublicKey;
 import java.time.Instant;

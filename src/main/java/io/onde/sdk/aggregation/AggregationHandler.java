@@ -1,6 +1,6 @@
 package io.onde.sdk.aggregation;
 
-import io.onde.core.event.OndeEvent;
+import io.onde.protocol.event.OndeEvent;
 import java.util.Map;
 
 /**

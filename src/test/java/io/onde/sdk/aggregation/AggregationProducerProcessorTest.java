@@ -2,10 +2,10 @@ package io.onde.sdk.aggregation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.onde.core.crypto.KeyManager;
-import io.onde.core.event.EventHash;
-import io.onde.core.event.OndeEvent;
-import io.onde.core.producer.ProducerContext;
+import io.onde.store.crypto.KeyManager;
+import io.onde.protocol.event.EventHash;
+import io.onde.protocol.event.OndeEvent;
+import io.onde.store.producer.ProducerContext;
 import io.onde.sdk.producer.EventProducer;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

@@ -1,6 +1,6 @@
 package io.onde.sdk.compound;
 
-import io.onde.core.event.EventHash;
+import io.onde.protocol.event.EventHash;
 import java.util.Objects;
 
 /**
@@ -10,9 +10,9 @@ import java.util.Objects;
  * || 0x00 || payload)}.
  *
  * <p>The {@code subIndex} is the position the sub-event held inside the compound at write time.
- * Together with the compound's own {@link io.onde.core.event.EventHash} it forms a sub-event
+ * Together with the compound's own {@link io.onde.protocol.event.EventHash} it forms a sub-event
  * reference: {@code <compoundHash>#<subIndex>} (see {@link
- * io.onde.core.compound.SubEventReference}).
+ * io.onde.protocol.compound.SubEventReference}).
  */
 public record SubEvent(int subIndex, String eventType, byte[] payload, EventHash subHash) {
 

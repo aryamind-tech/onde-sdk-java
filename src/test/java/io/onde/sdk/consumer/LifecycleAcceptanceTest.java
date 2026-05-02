@@ -2,14 +2,14 @@ package io.onde.sdk.consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.onde.core.chain.ChainVerificationResult;
-import io.onde.core.chain.ChainVerifier;
-import io.onde.core.crypto.KeyManager;
-import io.onde.core.event.EventHash;
-import io.onde.core.event.OndeEvent;
-import io.onde.core.lifecycle.LifecycleProducerId;
-import io.onde.core.lifecycle.proto.LifecycleEvent;
-import io.onde.core.producer.ProducerContext;
+import io.onde.verify.chain.ChainVerificationResult;
+import io.onde.verify.chain.ChainVerifier;
+import io.onde.store.crypto.KeyManager;
+import io.onde.protocol.event.EventHash;
+import io.onde.protocol.event.OndeEvent;
+import io.onde.protocol.lifecycle.LifecycleProducerId;
+import io.onde.protocol.lifecycle.proto.LifecycleEvent;
+import io.onde.store.producer.ProducerContext;
 import io.onde.sdk.consumer.ReorderBuffer.DecommissionedDependency;
 import io.onde.sdk.consumer.ReorderBuffer.DeliveryDecision;
 import io.onde.sdk.consumer.ReorderBuffer.ProducerStatus;

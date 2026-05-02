@@ -4,8 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.github.benmanes.caffeine.cache.Ticker;
-import io.onde.core.event.EventHash;
-import io.onde.core.event.OndeEvent;
+import io.onde.protocol.event.EventHash;
+import io.onde.protocol.event.OndeEvent;
 import io.onde.sdk.consumer.ReorderBuffer.DeliveryDecision;
 import io.onde.sdk.consumer.ReorderBuffer.TimedOutEvent;
 import io.onde.sdk.consumer.ReorderBuffer.TimeoutAction;

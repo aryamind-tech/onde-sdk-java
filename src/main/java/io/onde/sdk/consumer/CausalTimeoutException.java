@@ -1,7 +1,7 @@
 package io.onde.sdk.consumer;
 
-import io.onde.core.event.EventHash;
-import io.onde.core.event.OndeEvent;
+import io.onde.protocol.event.EventHash;
+import io.onde.protocol.event.OndeEvent;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;

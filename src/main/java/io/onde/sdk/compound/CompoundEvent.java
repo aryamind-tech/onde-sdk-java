@@ -1,10 +1,10 @@
 package io.onde.sdk.compound;
 
-import io.onde.core.compound.CompoundEventCodec;
-import io.onde.core.compound.proto.CompoundPayload;
-import io.onde.core.compound.proto.SubEvent.Builder;
-import io.onde.core.event.EventHash;
-import io.onde.core.event.OndeEvent;
+import io.onde.protocol.compound.CompoundEventCodec;
+import io.onde.protocol.compound.proto.CompoundPayload;
+import io.onde.protocol.compound.proto.SubEvent.Builder;
+import io.onde.protocol.event.EventHash;
+import io.onde.protocol.event.OndeEvent;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -21,7 +21,7 @@ import java.util.Optional;
  * the wrapped {@link OndeEvent}. The sub-events live inside the payload bytes; the {@code
  * merkleRoot} field of the proto integrity-protects them, but in fact the chain hash already
  * protects them too: any byte change in any sub-event changes the proto-encoded payload, which
- * changes the OndeEvent's preimage, which the {@link io.onde.core.chain.ChainVerifier
+ * changes the OndeEvent's preimage, which the {@link io.onde.verify.chain.ChainVerifier
  * ChainVerifier} catches.
  */
 public final class CompoundEvent {
@@ -50,7 +50,7 @@ public final class CompoundEvent {
         EventHash merkleRoot = new EventHash(payload.getMerkleRoot().toByteArray());
         List<SubEvent> subs = new ArrayList<>(payload.getSubEventsCount());
         for (int i = 0; i < payload.getSubEventsCount(); i++) {
-            io.onde.core.compound.proto.SubEvent proto = payload.getSubEvents(i);
+            io.onde.protocol.compound.proto.SubEvent proto = payload.getSubEvents(i);
             subs.add(
                     new SubEvent(
                             i,

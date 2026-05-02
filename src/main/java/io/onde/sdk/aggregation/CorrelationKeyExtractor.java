@@ -1,6 +1,6 @@
 package io.onde.sdk.aggregation;
 
-import io.onde.core.event.OndeEvent;
+import io.onde.protocol.event.OndeEvent;
 
 /**
  * Pulls the correlation key out of an input event so the join can group related inputs into one

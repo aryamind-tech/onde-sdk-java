@@ -1,16 +1,16 @@
 package io.onde.sdk.lifecycle;
 
 import com.google.protobuf.ByteString;
-import io.onde.core.crypto.KeyFingerprint;
-import io.onde.core.event.EventHash;
-import io.onde.core.event.OndeEvent;
-import io.onde.core.lifecycle.proto.LifecycleEvent;
-import io.onde.core.lifecycle.proto.ProducerDecommissioned;
-import io.onde.core.lifecycle.proto.ProducerResumed;
-import io.onde.core.lifecycle.proto.ProducerSuspended;
-import io.onde.core.lifecycle.proto.ProducerTransferred;
-import io.onde.core.producer.ProducerContext;
-import io.onde.core.producer.WriteResult;
+import io.onde.protocol.crypto.KeyFingerprint;
+import io.onde.protocol.event.EventHash;
+import io.onde.protocol.event.OndeEvent;
+import io.onde.protocol.lifecycle.proto.LifecycleEvent;
+import io.onde.protocol.lifecycle.proto.ProducerDecommissioned;
+import io.onde.protocol.lifecycle.proto.ProducerResumed;
+import io.onde.protocol.lifecycle.proto.ProducerSuspended;
+import io.onde.protocol.lifecycle.proto.ProducerTransferred;
+import io.onde.store.producer.ProducerContext;
+import io.onde.protocol.producer.WriteResult;
 import java.io.IOException;
 import java.security.PublicKey;
 import java.time.Clock;
@@ -105,10 +105,10 @@ public final class LifecycleApiImpl implements LifecycleApi {
 
     /**
      * Compute the lifecycle producer-id for a given data producer-id. Convenience wrapper around
-     * {@link io.onde.core.lifecycle.LifecycleProducerId#forProducer}.
+     * {@link io.onde.protocol.lifecycle.LifecycleProducerId#forProducer}.
      */
     public static String lifecycleProducerIdFor(String dataProducerId) {
-        return io.onde.core.lifecycle.LifecycleProducerId.forProducer(dataProducerId);
+        return io.onde.protocol.lifecycle.LifecycleProducerId.forProducer(dataProducerId);
     }
 
     /** True iff this API has the same producer-id as {@code dataContext}. Test-visible. */

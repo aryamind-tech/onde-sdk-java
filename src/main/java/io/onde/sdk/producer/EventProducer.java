@@ -1,9 +1,9 @@
 package io.onde.sdk.producer;
 
-import io.onde.core.event.EventHash;
-import io.onde.core.event.OndeEvent;
-import io.onde.core.producer.ProducerContext;
-import io.onde.core.producer.WriteResult;
+import io.onde.protocol.event.EventHash;
+import io.onde.protocol.event.OndeEvent;
+import io.onde.store.producer.ProducerContext;
+import io.onde.protocol.producer.WriteResult;
 import io.onde.sdk.causal.CausalContext;
 import io.onde.sdk.lifecycle.LifecycleApi;
 import io.onde.sdk.lifecycle.LifecycleApiImpl;
@@ -72,7 +72,7 @@ public final class EventProducer {
     /**
      * Wrap a producer that has both a data chain and a separate lifecycle chain (T14, prompt
      * 03.04). The {@code lifecycleContext}'s producerId must be the {@link
-     * io.onde.core.lifecycle.LifecycleProducerId#forProducer lifecycle/} sibling of the data
+     * io.onde.protocol.lifecycle.LifecycleProducerId#forProducer lifecycle/} sibling of the data
      * context's producerId — enforced at construction so a lifecycle event never lands on a data
      * chain by mistake.
      */
@@ -80,7 +80,7 @@ public final class EventProducer {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(lifecycleContext, "lifecycleContext");
         String expected =
-                io.onde.core.lifecycle.LifecycleProducerId.forProducer(context.producerId());
+                io.onde.protocol.lifecycle.LifecycleProducerId.forProducer(context.producerId());
         if (!expected.equals(lifecycleContext.producerId())) {
             throw new IllegalArgumentException(
                     "lifecycleContext producerId must be '"
@@ -119,7 +119,7 @@ public final class EventProducer {
     /**
      * Begin a new compound write (T22, prompt 03.05). The returned builder accumulates sub-events;
      * {@code .send()} encodes them as one CompoundPayload and commits a single chain entry — atomic
-     * via the standard CAS path. Consumers see one {@link io.onde.core.event.OndeEvent} whose
+     * via the standard CAS path. Consumers see one {@link io.onde.protocol.event.OndeEvent} whose
      * payload decodes back to a {@link io.onde.sdk.compound.CompoundEvent}.
      */
     public io.onde.sdk.compound.CompoundWriteBuilder writeCompound() {

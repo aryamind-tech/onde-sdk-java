@@ -120,8 +120,23 @@
     <dependencies>
         <dependency>
             <groupId>io.onde</groupId>
-            <artifactId>onde-core</artifactId>
+            <artifactId>onde-protocol</artifactId>
             <version>${onde-core.version}</version>
+        </dependency>
+
+        <!--
+          Carry-over license-boundary violation flagged by audit D2-CRIT-1
+          and documented in SPEC_DECISIONS.md D20: the SDK currently wraps
+          io.onde.store.producer.ProducerContext, which lives in BUSL
+          onde-store. A follow-up refactor will extract a ProducerContext
+          interface to onde-protocol and an SDK-side bridge so this Apache
+          2.0 module no longer depends on BUSL code. Until then, this dep
+          is required for the SDK to compile.
+        -->
+        <dependency>
+            <groupId>io.onde</groupId>
+            <artifactId>store-server</artifactId>
+            <version>0.1.0-SNAPSHOT</version>
         </dependency>
 
         <!--
