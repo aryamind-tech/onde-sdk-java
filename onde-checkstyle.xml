@@ -6,12 +6,13 @@
 <!--
     Onde minimal Checkstyle ruleset.
 
-    Shared verbatim across all five Onde repositories: onde, onde-cli,
-    onde-proof, onde-sdk-java, onde-connect. Spotless + google-java-format
-    already enforces formatting; this file is intentionally tiny and only
-    holds the rules a formatter cannot enforce on its own.
+    Shared verbatim across all six Onde repositories: onde, onde-cli,
+    onde-verify, onde-witness, onde-sdk-java, onde-connect. Spotless +
+    google-java-format already enforces formatting; this file is
+    intentionally tiny and only holds the rules a formatter cannot
+    enforce on its own.
 
-    Edit this file in onde and copy to the other four repos — do not
+    Edit this file in onde and copy to the other five repos — do not
     fork it per repo.
 -->
 <module name="Checker">
