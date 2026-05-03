@@ -42,9 +42,9 @@ import java.util.Objects;
  *
  * <p>Like {@link io.onde.sdk.producer.EventProducer.WriteRequestBuilder}, the compound builder
  * folds in {@link CausalContext#currentCausalHashes()} when {@link #intendedAfter} is not called
- * explicitly. Pass {@link io.onde.protocol.compound.SubEventReference#toEventHash()} to declare causal
- * dependence on a specific sub-event of an upstream compound — the synthetic 32-byte hash fits the
- * regular {@code intendedAfter} list without changing chain semantics.
+ * explicitly. Pass {@link io.onde.protocol.compound.SubEventReference#toEventHash()} to declare
+ * causal dependence on a specific sub-event of an upstream compound — the synthetic 32-byte hash
+ * fits the regular {@code intendedAfter} list without changing chain semantics.
  *
  * <h2>Threading</h2>
  *

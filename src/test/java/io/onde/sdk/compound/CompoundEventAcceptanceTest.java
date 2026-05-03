@@ -3,14 +3,14 @@ package io.onde.sdk.compound;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import io.onde.verify.chain.ChainVerificationResult;
-import io.onde.verify.chain.ChainVerifier;
 import io.onde.protocol.compound.SubEventReference;
-import io.onde.store.crypto.KeyManager;
 import io.onde.protocol.event.EventHash;
 import io.onde.protocol.event.OndeEvent;
-import io.onde.store.producer.ProducerContext;
 import io.onde.sdk.producer.EventProducer;
+import io.onde.store.crypto.KeyManager;
+import io.onde.store.producer.ProducerContext;
+import io.onde.verify.chain.ChainVerificationResult;
+import io.onde.verify.chain.ChainVerifier;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.security.KeyPair;
