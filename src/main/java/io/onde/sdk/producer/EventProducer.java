@@ -134,6 +134,7 @@ public final class EventProducer {
 
         private final EventProducer producer;
         private byte[] payload;
+        private io.onde.protocol.content.ContentRef contentRef;
         private byte[] idempotencyToken;
         private List<EventHash> intendedAfter;
         private boolean intendedAfterExplicit;
@@ -142,10 +143,37 @@ public final class EventProducer {
             this.producer = producer;
         }
 
-        /** The event payload — required. */
+        /**
+         * The event payload — required for inline events. Mutually exclusive with {@link
+         * #contentRef}.
+         */
         public WriteRequestBuilder payload(byte[] payload) {
             this.payload = Objects.requireNonNull(payload, "payload");
             return this;
+        }
+
+        /**
+         * Attach a by-reference content descriptor to this write (PM.01, spec v2.4). The event's
+         * payload becomes the canonical encoding of the {@link io.onde.protocol.content.ContentRef}
+         * and its {@code schema_hash} is set to {@link
+         * io.onde.protocol.content.ContentRefSchema#SCHEMA_HASH}. Mutually exclusive with {@link
+         * #payload}.
+         *
+         * <p>The SDK does NOT fetch the referenced content — customer storage is authoritative.
+         * Applications hash their content with {@link io.onde.protocol.content.OndeContent#hash}
+         * (or any SHA-256 streaming primitive) and pass the digest plus URI plus size plus type.
+         */
+        public WriteRequestBuilder contentRef(io.onde.protocol.content.ContentRef ref) {
+            this.contentRef = Objects.requireNonNull(ref, "ref");
+            return this;
+        }
+
+        /** Convenience that builds the {@link io.onde.protocol.content.ContentRef} inline. */
+        public WriteRequestBuilder contentRef(
+                String uri, byte[] contentHash, long contentSize, String contentType) {
+            return contentRef(
+                    new io.onde.protocol.content.ContentRef(
+                            uri, contentHash, contentSize, contentType));
         }
 
         /** Optional dedup token. Pass {@code null} to skip the dedup index entirely. */
@@ -183,10 +211,22 @@ public final class EventProducer {
          * predecessors.
          */
         public OndeEvent send() throws IOException {
-            Objects.requireNonNull(payload, "payload — call .payload(...) before .send()");
+            if (payload == null && contentRef == null) {
+                throw new NullPointerException(
+                        "either .payload(...) or .contentRef(...) must be set before .send()");
+            }
+            if (payload != null && contentRef != null) {
+                throw new IllegalStateException(
+                        "payload and contentRef are mutually exclusive — pick one mode");
+            }
             List<EventHash> resolved =
                     intendedAfterExplicit ? intendedAfter : CausalContext.currentCausalHashes();
-            WriteResult result = producer.context.writeEvent(payload, idempotencyToken, resolved);
+            WriteResult result;
+            if (contentRef != null) {
+                result = producer.context.writeRefEvent(contentRef, idempotencyToken, resolved);
+            } else {
+                result = producer.context.writeEvent(payload, idempotencyToken, resolved);
+            }
             if (result instanceof WriteResult.Written written) {
                 return written.event();
             }
