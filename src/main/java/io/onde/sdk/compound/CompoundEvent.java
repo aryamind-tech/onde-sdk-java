@@ -21,8 +21,8 @@ import java.util.Optional;
  * the wrapped {@link OndeEvent}. The sub-events live inside the payload bytes; the {@code
  * merkleRoot} field of the proto integrity-protects them, but in fact the chain hash already
  * protects them too: any byte change in any sub-event changes the proto-encoded payload, which
- * changes the OndeEvent's preimage, which the {@link io.onde.verify.chain.ChainVerifier
- * ChainVerifier} catches.
+ * changes the OndeEvent's preimage, which the {@code io.onde.verify.chain.ChainVerifier} (in the
+ * sibling Apache 2.0 {@code onde-verify} module) catches.
  */
 public final class CompoundEvent {
 

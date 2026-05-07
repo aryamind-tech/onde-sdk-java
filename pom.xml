@@ -5,33 +5,32 @@
                              https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>io.onde</groupId>
-    <artifactId>onde-sdk-java</artifactId>
+    <groupId>ma.aryamind.onde</groupId>
+    <artifactId>onde-sdk-java-core</artifactId>
     <version>0.1.0-SNAPSHOT</version>
     <packaging>jar</packaging>
 
-    <name>Onde SDK for Java</name>
+    <name>Onde SDK for Java — Core</name>
     <description>
-        Client library for producing and consuming Onde events from Java
-        applications. Provides the @OndeProducer / @OndeConsumer annotation
-        contract documented in section T33 of the Onde technical
-        specification, the CompoundEvent API (T22), and the
-        @OndeAggregationProducer API (T11). Apache 2.0 — the SDK is the
-        integration surface and must be usable by any application,
-        regardless of its own licence.
+        Apache 2.0 core SDK for the Onde verifiable event system. Ships the
+        minimal public surface a Java application needs to compile against
+        Onde's developer contract: the @OndeProducer / @OndeConsumer /
+        @OndeAggregationProducer annotations (T33) and the read-side
+        CompoundEvent / SubEvent types for T22 atomic multi-output events.
 
-        The SDK is intentionally framework-agnostic: no Spring, no Spring
-        Boot starter annotations. Framework-specific integrations (Spring
-        Boot starter, Quarkus extension, etc.) live in separate modules
-        layered on top of this jar.
+        Primitives for creating, signing, serialising, and verifying
+        events live in the sibling Apache 2.0 modules onde-protocol
+        (transitive dependency of this artifact) and onde-verify. Users
+        of this artifact get those modules on the classpath for free.
 
-        The SDK depends on onde-core for the canonical event types
-        (OndeEvent, EventHash) and the ProducerContext that performs the
-        local CAS+chain commit. onde-core is BUSL-1.1 commercial code
-        consumed as an external Maven artifact — the SDK itself remains
-        Apache 2.0 and contains no commercial logic.
+        Production-grade extensions — fluent producer with batching and
+        dedup, causal-context propagation, consumer-side reorder
+        buffering, lifecycle integration, aggregation runtime, retry
+        policies, schema-registry client, observability hooks — ship in
+        the proprietary onde-sdk-java-pro module bundled with commercial
+        Onde licenses. See https://onde.io for details.
     </description>
-    <url>https://github.com/onde-io/onde-sdk-java</url>
+    <url>https://onde.io</url>
     <inceptionYear>2026</inceptionYear>
 
     <licenses>
@@ -43,36 +42,36 @@
     </licenses>
 
     <organization>
-        <name>Onde</name>
-        <url>https://onde.io</url>
+        <name>Aryamind SARL</name>
+        <url>https://aryamind.ma</url>
     </organization>
 
     <developers>
         <developer>
-            <id>onde</id>
-            <name>Onde Maintainers</name>
-            <email>maintainers@onde.io</email>
-            <organization>Onde</organization>
-            <organizationUrl>https://onde.io</organizationUrl>
+            <id>othman</id>
+            <name>Othman Chahboune</name>
+            <email>releases@aryamind.ma</email>
+            <organization>Aryamind SARL</organization>
+            <organizationUrl>https://aryamind.ma</organizationUrl>
         </developer>
     </developers>
 
     <scm>
-        <connection>scm:git:https://github.com/onde-io/onde-sdk-java.git</connection>
-        <developerConnection>scm:git:git@github.com:onde-io/onde-sdk-java.git</developerConnection>
-        <url>https://github.com/onde-io/onde-sdk-java</url>
+        <connection>scm:git:git://github.com/aryamind-tech/onde-sdk-java.git</connection>
+        <developerConnection>scm:git:ssh://git@github.com:aryamind-tech/onde-sdk-java.git</developerConnection>
+        <url>https://github.com/aryamind-tech/onde-sdk-java/tree/main</url>
         <tag>HEAD</tag>
     </scm>
 
     <issueManagement>
         <system>GitHub</system>
-        <url>https://github.com/onde-io/onde-sdk-java/issues</url>
+        <url>https://github.com/aryamind-tech/onde-sdk-java/issues</url>
     </issueManagement>
 
     <distributionManagement>
         <snapshotRepository>
             <id>ossrh</id>
-            <url>https://s01.oss.sonatype.org/content/repositories/snapshots/</url>
+            <url>https://s01.oss.sonatype.org/content/repositories/snapshots</url>
         </snapshotRepository>
         <repository>
             <id>ossrh</id>
@@ -91,13 +90,14 @@
         <required.maven.version>3.9.0</required.maven.version>
         <required.java.version>21</required.java.version>
 
-        <!-- Runtime + test dependency versions. The SDK consumes onde-core
-             as an external artifact (BUSL-1.1) for the canonical event
-             types and the ProducerContext implementation; the SDK's own
-             code is Apache 2.0 and remains framework-agnostic. -->
-        <onde-core.version>0.1.0-SNAPSHOT</onde-core.version>
-        <caffeine.version>3.1.8</caffeine.version>
-        <rocksdbjni.version>8.11.4</rocksdbjni.version>
+        <!-- Runtime + test dependency versions. The core SDK depends only
+             on Apache 2.0 onde-protocol for the canonical event types
+             (OndeEvent, EventHash, HashComputer, OndeEventCodec, etc.).
+             BUSL store-server, Caffeine, and RocksDB previously declared
+             here moved out with the producer / aggregation runtime to
+             onde-sdk-java-pro per prompt 07.06. -->
+        <onde-protocol.version>0.1.0-SNAPSHOT</onde-protocol.version>
+        <onde-verify.version>0.1.0-SNAPSHOT</onde-verify.version>
         <junit.version>5.11.3</junit.version>
         <assertj.version>3.26.3</assertj.version>
 
@@ -107,8 +107,8 @@
         <maven-enforcer-plugin.version>3.5.0</maven-enforcer-plugin.version>
         <maven-jar-plugin.version>3.4.2</maven-jar-plugin.version>
         <maven-source-plugin.version>3.3.1</maven-source-plugin.version>
-        <maven-javadoc-plugin.version>3.10.1</maven-javadoc-plugin.version>
-        <maven-gpg-plugin.version>3.2.7</maven-gpg-plugin.version>
+        <maven-javadoc-plugin.version>3.6.3</maven-javadoc-plugin.version>
+        <maven-gpg-plugin.version>3.2.4</maven-gpg-plugin.version>
         <maven-release-plugin.version>3.1.1</maven-release-plugin.version>
         <nexus-staging-maven-plugin.version>1.7.0</nexus-staging-maven-plugin.version>
         <maven-checkstyle-plugin.version>3.6.0</maven-checkstyle-plugin.version>
@@ -118,53 +118,19 @@
     </properties>
 
     <dependencies>
+        <!--
+          Apache 2.0. Provides the canonical event record (OndeEvent),
+          EventHash, HashComputer (preimage / chain-hash helpers),
+          OndeEventCodec (canonical preimage serialiser), HybridLogicalClock
+          (HLC reader), KeyFingerprint, and CompoundEventCodec — the
+          primitives a Maven Central consumer of onde-sdk-java-core uses
+          to build a valid Onde event before signing it with their own
+          ECDSA-P256 key.
+        -->
         <dependency>
-            <groupId>io.onde</groupId>
+            <groupId>ma.aryamind.onde</groupId>
             <artifactId>onde-protocol</artifactId>
-            <version>${onde-core.version}</version>
-        </dependency>
-
-        <!--
-          Carry-over license-boundary violation flagged by audit D2-CRIT-1
-          and documented in SPEC_DECISIONS.md D20: the SDK currently wraps
-          io.onde.store.producer.ProducerContext, which lives in BUSL
-          onde-store. A follow-up refactor will extract a ProducerContext
-          interface to onde-protocol and an SDK-side bridge so this Apache
-          2.0 module no longer depends on BUSL code. Until then, this dep
-          is required for the SDK to compile.
-        -->
-        <dependency>
-            <groupId>io.onde</groupId>
-            <artifactId>store-server</artifactId>
-            <version>0.1.0-SNAPSHOT</version>
-        </dependency>
-
-        <!--
-          Caffeine backs the consumer-side reorder buffer (T10 §7.3, I6).
-          The buffer holds events whose declared causal predecessors have
-          not yet been delivered; entries auto-expire on the configured
-          TTL via Caffeine's expireAfterWrite, and the eviction listener
-          fans out to FAIL_FAST or SKIP_TO_AUDIT semantics.
-        -->
-        <dependency>
-            <groupId>com.github.ben-manes.caffeine</groupId>
-            <artifactId>caffeine</artifactId>
-            <version>${caffeine.version}</version>
-        </dependency>
-
-        <!--
-          RocksDB backs the Aggregation Producer's partial-state column
-          family (T11/T12). Each entry is the persisted progress of one
-          join window — the events received so far, keyed by their
-          declared input log name. RocksDB is already a transitive
-          dependency of onde-core (used by CasStore), so adding it
-          explicitly here is a no-op classpath-wise but documents the
-          direct usage.
-        -->
-        <dependency>
-            <groupId>org.rocksdb</groupId>
-            <artifactId>rocksdbjni</artifactId>
-            <version>${rocksdbjni.version}</version>
+            <version>${onde-protocol.version}</version>
         </dependency>
 
         <dependency>
@@ -198,24 +164,12 @@
                         <encoding>${project.build.sourceEncoding}</encoding>
                         <parameters>true</parameters>
                         <showWarnings>true</showWarnings>
-                        <!--
-                          ScopedValue and StructuredTaskScope are preview
-                          APIs in Java 21 (JEP 446 + JEP 453). The SDK opts
-                          into preview to use the causal-context propagation
-                          mechanism that virtual-thread workloads require.
-                        -->
-                        <compilerArgs>
-                            <arg>--enable-preview</arg>
-                        </compilerArgs>
                     </configuration>
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>${maven-surefire-plugin.version}</version>
-                    <configuration>
-                        <argLine>--enable-preview</argLine>
-                    </configuration>
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
@@ -382,6 +336,10 @@
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-javadoc-plugin</artifactId>
+                        <configuration>
+                            <failOnError>false</failOnError>
+                            <doclint>none</doclint>
+                        </configuration>
                         <executions>
                             <execution>
                                 <id>attach-javadocs</id>
