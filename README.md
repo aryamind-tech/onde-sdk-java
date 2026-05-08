@@ -20,14 +20,16 @@ and rationale.
 
 ```xml
 <dependency>
-    <groupId>io.onde</groupId>
+    <groupId>ma.aryamind.onde</groupId>
     <artifactId>onde-sdk-java-core</artifactId>
-    <version>0.1.0</version>
+    <version>0.1.0-SNAPSHOT</version>
 </dependency>
 ```
 
-The artifact will be published to **Maven Central** via prompt 07.01 — until that lands, build
-locally with `mvn -DskipTests install`.
+The artifact publishes to **Maven Central** as `ma.aryamind.onde:onde-sdk-java-core:0.1.0`
+after the validation gate per
+[`STRATEGY_DECISIONS.md`](https://github.com/aryamind-tech/onde/blob/main/STRATEGY_DECISIONS.md).
+Until then, build locally with `mvn -DskipTests install` from this repo.
 
 ## What's in the core
 
