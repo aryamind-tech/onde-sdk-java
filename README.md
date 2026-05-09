@@ -39,8 +39,15 @@ This artifact ships the public, Apache 2.0 surface of the SDK:
 io.onde.sdk
 ├── EventSigner           — ECDSA-P256 reference signer (07.06.2)
 ├── annotations           — @OndeProducer, @OndeConsumer, @OndeAggregationProducer (T33)
+├── aggregation           — DeduplicationIndex interface (D44.4 cycle-break)
+├── persistence           — ChainHeadStore, ConsumerCheckpointer, ChainHead (D47.3)
 └── compound              — CompoundEvent, SubEvent (T22 read-side decode)
 ```
+
+The `persistence` package houses the two interfaces the annotation runtime depends on
+(D47.3, prompt 09.11). Two implementations of each ship at v0.1.0: Store-backed in
+`onde-store`, Embedded RocksDB in `onde-sdk-java-pro`. Apps using the SDK without Onde Store
+pick the embedded ones; apps with Onde Store pick the Store-backed ones.
 
 Primitives for **creating, serialising, and verifying** events live in the sibling Apache 2.0
 modules — Maven Central consumers of this artifact get them transitively:
