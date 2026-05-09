@@ -38,6 +38,15 @@ import java.util.Objects;
  * advanced production-grade variants (batching, retry-aware, hardware-key-backed, identity
  * rotation) live in the proprietary {@code onde-sdk-java-pro} module.
  *
+ * <h2>Multi-party signing (D49)</h2>
+ *
+ * <p>For events that need multiple signers (board approvals, dual-control workflows, M-of-N
+ * threshold signing), see {@code io.onde.sdk.multiparty.MultiPartyEventSigner} and {@code
+ * io.onde.sdk.multiparty.MultiPartySignedEvent#aggregate}. Multi-party events use a different
+ * preimage extension (per D49.3) and a list-of-signatures wire format (per D49.4); the single-party
+ * {@link EventSigner} surface is unchanged and continues to be the reference for single-signed
+ * events.
+ *
  * <p>Stateless after construction — no JCA state is retained between calls; each {@link #sign}
  * obtains a fresh {@link Signature} instance, so concurrent invocations from multiple threads are
  * safe.
