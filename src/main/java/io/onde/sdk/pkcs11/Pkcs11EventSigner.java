@@ -214,8 +214,13 @@ public final class Pkcs11EventSigner {
         return provider;
     }
 
-    /** The bound {@link PrivateKey} handle — package-private for the {@code Pkcs11KeyGenerator}. */
-    PrivateKey privateKey() {
+    /**
+     * The bound {@link PrivateKey} handle. Returned for callers (Witness, Store, Spring starter)
+     * that need to construct an {@code EventSigner}-equivalent wrapper or hand the key to a legacy
+     * API that takes {@link PrivateKey} directly. The returned object is a SunPKCS11 handle — the
+     * underlying key material never leaves the HSM regardless of how the handle is used.
+     */
+    public PrivateKey privateKey() {
         return privateKey;
     }
 
