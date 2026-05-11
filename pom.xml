@@ -117,6 +117,20 @@
         <google-java-format.version>1.22.0</google-java-format.version>
     </properties>
 
+    <!--
+      GitHub Packages snapshot mirrors for sibling Aryamind artifacts.
+      Resolved via the `github-packages` server-id (auth provided by the
+      consuming CI workflow's settings.xml). LAUNCH.01 Phase 2.
+    -->
+    <repositories>
+        <repository>
+            <id>github-onde-protocol</id>
+            <url>https://maven.pkg.github.com/aryamind-tech/onde-protocol</url>
+            <snapshots><enabled>true</enabled></snapshots>
+            <releases><enabled>true</enabled></releases>
+        </repository>
+    </repositories>
+
     <dependencies>
         <!--
           Apache 2.0. Provides the canonical event record (OndeEvent),

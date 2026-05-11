@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+  # Required so dependency resolution against
+  # maven.pkg.github.com/aryamind-tech/* succeeds via GITHUB_TOKEN.
+  packages: read
+
 jobs:
   build:
     name: build & test (JDK 21)
@@ -21,8 +27,17 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+          # Bind GITHUB_ACTOR / GITHUB_TOKEN against the github-packages
+          # server-id used by the <repositories> entry in pom.xml so cross-
+          # repo snapshot resolution works without a personal PAT.
+          server-id: github-packages
+          server-username: GITHUB_ACTOR
+          server-password: GITHUB_TOKEN
 
       - name: Build & test
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: mvn -B -ntp spotless:check checkstyle:check clean verify
 
       # Tripwire: the SDK jar must contain only io.onde.sdk.* classes.
