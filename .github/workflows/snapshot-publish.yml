@@ -30,15 +30,15 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-          server-id: github-packages
-          server-username: GITHUB_ACTOR
-          server-password: GITHUB_TOKEN
+          # No server-id here: repo-committed settings.xml provides one
+          # <server> per id (github-packages for publishing + each
+          # github-onde-* id consumer poms resolve from).
 
       - name: Deploy snapshot
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mvn -B -ntp -DskipTests \
+          mvn -B -ntp -s settings.xml -DskipTests \
             -DaltSnapshotDeploymentRepository=github-packages::https://maven.pkg.github.com/aryamind-tech/onde-sdk-java \
             deploy

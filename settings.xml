@@ -1,11 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Maven settings template for resolving / publishing onde snapshot artifacts
-  via GitHub Packages. Used by CI (actions/setup-java auto-generates a
-  settings.xml from the server-id input, but local devs and other CI flows
-  can copy this to ~/.m2/settings.xml). Replace ${env.GITHUB_ACTOR} /
-  ${env.GITHUB_TOKEN} with a personal access token (scope: read:packages,
-  write:packages) for local use.
+  Maven settings used by CI and local devs to resolve / publish onde snapshot
+  artifacts via GitHub Packages.
+
+  Each <server> id MUST match an <id> referenced by either the consumer pom's
+  <repositories> entries or the publishing target
+  (-DaltSnapshotDeploymentRepository=<id>::...). Maven looks up credentials
+  by id at request time, so a missing entry yields an unauthenticated request
+  to maven.pkg.github.com and HTTP 401.
+
+  For local use, export GITHUB_ACTOR and GITHUB_TOKEN (PAT with
+  read:packages / write:packages) before invoking mvn -s settings.xml.
 -->
 <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -14,6 +19,11 @@
   <servers>
     <server>
       <id>github-packages</id>
+      <username>${env.GITHUB_ACTOR}</username>
+      <password>${env.GITHUB_TOKEN}</password>
+    </server>
+    <server>
+      <id>github-onde-protocol</id>
       <username>${env.GITHUB_ACTOR}</username>
       <password>${env.GITHUB_TOKEN}</password>
     </server>

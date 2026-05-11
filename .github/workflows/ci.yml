@@ -27,18 +27,16 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-          # Bind GITHUB_ACTOR / GITHUB_TOKEN against the github-packages
-          # server-id used by the <repositories> entry in pom.xml so cross-
-          # repo snapshot resolution works without a personal PAT.
-          server-id: github-packages
-          server-username: GITHUB_ACTOR
-          server-password: GITHUB_TOKEN
+          # No server-id here: we ship a repo-committed settings.xml with one
+          # <server> per <repository><id> used in pom.xml so Maven can match
+          # credentials to every GitHub Packages endpoint (avoids the 401
+          # caused by server-id / repository-id mismatch).
 
       - name: Build & test
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: mvn -B -ntp spotless:check checkstyle:check clean verify
+        run: mvn -B -ntp -s settings.xml spotless:check checkstyle:check clean verify
 
       # Tripwire: the SDK jar must contain only io.onde.sdk.* classes.
       # Anything else (a stray onde-server import, an accidentally
