@@ -143,7 +143,8 @@ mvn clean verify
 ```
 
 Requires JDK 21 and Maven 3.9+. Build is self-contained: the only Maven dependency is the
-sibling Apache 2.0 `io.onde:onde-protocol`. No BUSL, no preview-API flags, no native libraries.
+sibling Apache 2.0 `ma.aryamind.onde:onde-protocol`. No proprietary dependencies, no
+preview-API flags, no native libraries.
 
 **Test count:** 3 tests in 1 file (`CompoundEventCoreTest`) covering the read-side compound
 decode contract. The remaining production-grade tests (27, across 5 files) ship with
