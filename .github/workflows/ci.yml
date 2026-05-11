@@ -35,7 +35,12 @@ jobs:
       - name: Build & test
         env:
           GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Cross-repo dep resolution (e.g. onde-protocol) needs read access
+          # to other aryamind-tech/* packages, which the auto-provisioned
+          # secrets.GITHUB_TOKEN does NOT grant. Use the org-scoped PAT.
+          GITHUB_TOKEN_READ: ${{ secrets.ONDE_PACKAGES_PAT }}
+          # Kept for any tooling that still reads GITHUB_TOKEN directly.
+          GITHUB_TOKEN: ${{ secrets.ONDE_PACKAGES_PAT }}
         run: mvn -B -ntp -s settings.xml spotless:check checkstyle:check clean verify
 
       # Tripwire: the SDK jar must contain only io.onde.sdk.* classes.

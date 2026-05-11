@@ -37,7 +37,10 @@ jobs:
       - name: Deploy snapshot
         env:
           GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Own-repo deploy: auto-provisioned token (packages:write on this repo).
+          GITHUB_TOKEN_WRITE: ${{ secrets.GITHUB_TOKEN }}
+          # Cross-repo dep resolution (onde-protocol): org-wide read PAT.
+          GITHUB_TOKEN_READ: ${{ secrets.ONDE_PACKAGES_PAT }}
         run: |
           mvn -B -ntp -s settings.xml -DskipTests \
             -DaltSnapshotDeploymentRepository=github-packages::https://maven.pkg.github.com/aryamind-tech/onde-sdk-java \

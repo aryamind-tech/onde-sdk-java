@@ -11,6 +11,14 @@
 
   For local use, export GITHUB_ACTOR and GITHUB_TOKEN (PAT with
   read:packages / write:packages) before invoking mvn -s settings.xml.
+
+  CI uses two distinct credentials so that:
+    - own-repo deploy uses the auto-provisioned secrets.GITHUB_TOKEN
+      (write access to this repo's packages)
+    - cross-repo resolution uses ONDE_PACKAGES_PAT (read access to all
+      aryamind-tech/* packages)
+  The workflow binds GITHUB_TOKEN_WRITE / GITHUB_TOKEN_READ env vars.
+  GITHUB_TOKEN (no suffix) is honored as a fallback for local dev.
 -->
 <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -20,12 +28,12 @@
     <server>
       <id>github-packages</id>
       <username>${env.GITHUB_ACTOR}</username>
-      <password>${env.GITHUB_TOKEN}</password>
+      <password>${env.GITHUB_TOKEN_WRITE}</password>
     </server>
     <server>
       <id>github-onde-protocol</id>
       <username>${env.GITHUB_ACTOR}</username>
-      <password>${env.GITHUB_TOKEN}</password>
+      <password>${env.GITHUB_TOKEN_READ}</password>
     </server>
   </servers>
 </settings>
