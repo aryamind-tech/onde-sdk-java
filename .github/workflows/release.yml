@@ -1,24 +1,27 @@
 # Maven Central release pipeline for onde-sdk-java-core.
 #
 # Triggers ONLY on push of a tag matching v* (e.g. v0.1.0-RC1, v0.1.0).
-# No tags exist as of prompt 07.01 setup — the workflow lies dormant.
-# Othman pushes the first tag manually after the week 9 validation gate
-# passes; until then this file is infrastructure waiting to be used.
+# Dormant until the first tag is pushed — gated on Stage C validation.
 #
-# Stages signed artifacts to Sonatype OSSRH staging. Promotion to
-# Maven Central release is a manual click on the Sonatype web UI
-# (autoReleaseAfterClose=false in pom.xml release profile).
+# Sibling to maven-central-deploy.yml (workflow_dispatch). The
+# workflow_dispatch path is preferred for the RC1 dry-run because it
+# does not create a tag; this file is the long-tail path for
+# tag-driven releases.
+#
+# Uploads signed artifacts to the Sonatype Central Portal staging via
+# central-publishing-maven-plugin (legacy OSSRH sunset on 2025-06-30).
+# Promotion to Maven Central is a manual Publish click in the Central
+# Portal UI (autoPublish=false in pom.xml release profile).
 #
 # Note: this repo's published artifactId is `onde-sdk-java-core` (the
 # Apache 2.0 core SDK). The proprietary `onde-sdk-java-pro` lives in a
 # separate private repo and MUST NOT be released to Maven Central.
 #
-# Required GitHub Secrets (configured by Othman, see
-# /home/othman/projects/onde/docs/maven-central-setup.md):
-#   - OSSRH_USERNAME    Sonatype Central Portal user-token username
-#   - OSSRH_TOKEN       Sonatype Central Portal user-token password
-#   - GPG_PRIVATE_KEY   ASCII-armored private signing key
-#   - GPG_PASSPHRASE    passphrase for the signing key
+# Required GitHub Secrets (configured by Othman, see MANUAL_ACTIONS §6):
+#   - OSSRH_TOKEN_USER     Central Portal user-token username
+#   - OSSRH_TOKEN_PASSWORD Central Portal user-token password
+#   - GPG_PRIVATE_KEY      ASCII-armored private signing key
+#   - GPG_PASSPHRASE       passphrase for the signing key
 
 name: Release to Maven Central
 
@@ -33,21 +36,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Java
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
-          server-id: ossrh
-          server-username: OSSRH_USERNAME
-          server-password: OSSRH_TOKEN
+          server-id: central
+          server-username: OSSRH_TOKEN_USER
+          server-password: OSSRH_TOKEN_PASSWORD
           gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
           gpg-passphrase: GPG_PASSPHRASE
 
-      - name: Build, sign, and stage
+      - name: Build, sign, and upload to Central Portal staging
         env:
-          OSSRH_USERNAME: ${{ secrets.OSSRH_USERNAME }}
-          OSSRH_TOKEN: ${{ secrets.OSSRH_TOKEN }}
+          OSSRH_TOKEN_USER: ${{ secrets.OSSRH_TOKEN_USER }}
+          OSSRH_TOKEN_PASSWORD: ${{ secrets.OSSRH_TOKEN_PASSWORD }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
-        run: |
-          mvn clean deploy -P release -B
+        run: mvn -B -ntp clean deploy -P release

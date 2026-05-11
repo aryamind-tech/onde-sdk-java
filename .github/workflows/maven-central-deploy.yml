@@ -5,24 +5,30 @@
 # creating a tag (which can't be cleanly deleted from the public history),
 # and re-run the same deploy step for the GA promotion.
 #
-# Behaviour:
-#   - dry_run = true  → stage to Sonatype OSSRH staging, then leave the
-#                       staging repo for the operator to DROP via the
-#                       Sonatype web UI. This proves the pipeline end-to-end
-#                       without committing the version to Maven Central.
-#   - dry_run = false → stage to Sonatype OSSRH staging, then leave the
-#                       staging repo for the operator to PROMOTE via the
-#                       Sonatype web UI. Promotion is irreversible.
+# Uses the Sonatype Central Portal (central.sonatype.com) via the
+# central-publishing-maven-plugin in pom.xml's release profile. Legacy
+# OSSRH (s01.oss.sonatype.org) was sunset on 2025-06-30.
 #
-# The "stop at staging" behaviour is identical in both modes; only the
-# operator's next manual step differs. autoReleaseAfterClose=false in the
-# pom.xml `release` profile guarantees no accidental auto-promote.
+# Behaviour:
+#   - dry_run = true  → upload to Central Portal staging in VALIDATED
+#                       state. Operator DROPS the deployment in the
+#                       Portal UI without clicking Publish. This proves
+#                       the pipeline end-to-end without committing the
+#                       version to Maven Central.
+#   - dry_run = false → upload to Central Portal staging in VALIDATED
+#                       state. Operator clicks PUBLISH in the Portal
+#                       UI to promote. Promotion is irreversible.
+#
+# The "stop at VALIDATED state" behaviour is identical in both modes;
+# only the operator's next manual step differs. autoPublish=false on
+# the central-publishing-maven-plugin guarantees no accidental
+# auto-publish.
 #
 # Required GitHub Secrets (configured by Othman, see MANUAL_ACTIONS §6):
-#   OSSRH_USERNAME   Sonatype OSSRH user-token username (server-id: ossrh)
-#   OSSRH_TOKEN      Sonatype OSSRH user-token password
-#   GPG_PRIVATE_KEY  ASCII-armored private signing key (4E31F70388F04EA8)
-#   GPG_PASSPHRASE   passphrase for the signing key
+#   OSSRH_TOKEN_USER     Central Portal user-token username
+#   OSSRH_TOKEN_PASSWORD Central Portal user-token password
+#   GPG_PRIVATE_KEY      ASCII-armored private signing key (4E31F70388F04EA8)
+#   GPG_PASSPHRASE       passphrase for the signing key
 #
 # JDK 21 matches `maven.compiler.release=21` in pom.xml. Override only if
 # the pom target changes.
@@ -58,9 +64,9 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
           cache: maven
-          server-id: ossrh
-          server-username: OSSRH_USERNAME
-          server-password: OSSRH_TOKEN
+          server-id: central
+          server-username: OSSRH_TOKEN_USER
+          server-password: OSSRH_TOKEN_PASSWORD
           gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
           gpg-passphrase: GPG_PASSPHRASE
 
@@ -78,23 +84,23 @@ jobs:
               -DnewVersion=${{ inputs.version }} \
               -DgenerateBackupPoms=false
 
-      - name: Build, sign, and stage to OSSRH
+      - name: Build, sign, and upload to Central Portal staging
         env:
-          OSSRH_USERNAME: ${{ secrets.OSSRH_USERNAME }}
-          OSSRH_TOKEN: ${{ secrets.OSSRH_TOKEN }}
+          OSSRH_TOKEN_USER: ${{ secrets.OSSRH_TOKEN_USER }}
+          OSSRH_TOKEN_PASSWORD: ${{ secrets.OSSRH_TOKEN_PASSWORD }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: mvn -B -ntp -P release clean deploy
 
       - name: Operator next-step notice
         run: |
           set -euo pipefail
-          STAGING_URL="https://s01.oss.sonatype.org/#stagingRepositories"
+          STAGING_URL="https://central.sonatype.com/publishing/deployments"
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            echo "::notice::DRY RUN — staged ${{ inputs.version }} to Sonatype staging."
-            echo "Inspect at ${STAGING_URL} and DROP the staging repo without promoting."
+            echo "::notice::DRY RUN — uploaded ${{ inputs.version }} to Central Portal staging."
+            echo "Inspect at ${STAGING_URL} and DROP the deployment without publishing."
             echo "This proves the pipeline; the version is NOT released to Maven Central."
           else
-            echo "::notice::PRODUCTION — staged ${{ inputs.version }} to Sonatype staging."
-            echo "Inspect at ${STAGING_URL}, verify contents, then click Release."
-            echo "Promotion is irreversible — the version cannot be unpublished."
+            echo "::notice::PRODUCTION — uploaded ${{ inputs.version }} to Central Portal staging."
+            echo "Inspect at ${STAGING_URL}, verify contents, then click Publish."
+            echo "Publish is irreversible — the version cannot be unpublished."
           fi
