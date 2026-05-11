@@ -36,7 +36,7 @@ jobs:
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: mvn -B -ntp -s settings.xml spotless:check checkstyle:check clean verify
+        run: mvn -B -s settings.xml -U spotless:check checkstyle:check clean verify
 
       # Tripwire: the SDK jar must contain only io.onde.sdk.* classes.
       # Anything else (a stray onde-server import, an accidentally
