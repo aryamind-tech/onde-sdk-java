@@ -165,6 +165,27 @@
     </dependencies>
 
     <build>
+        <!--
+          Apache 2.0 §4 redistribution: bundle LICENSE + NOTICE inside the jar
+          at META-INF/. Community-standard for Maven Central distribution; also
+          satisfies enterprise open-source-license scanners (FOSSA, Black Duck)
+          that flag artifacts without an embedded LICENSE. See LAUNCH.07
+          meta-audit Gap 13.1.
+        -->
+        <resources>
+            <resource>
+                <directory>${project.basedir}</directory>
+                <targetPath>META-INF</targetPath>
+                <includes>
+                    <include>LICENSE</include>
+                    <include>LICENSE.txt</include>
+                    <include>NOTICE</include>
+                </includes>
+            </resource>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+        </resources>
         <pluginManagement>
             <plugins>
                 <plugin>
